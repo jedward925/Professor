@@ -1,7 +1,7 @@
 {
   "name": "professor",
   "productName": "Professor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Real university courses on any subject, on your Mac",
   "author": "jedward925",
@@ -16,9 +16,19 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
+    "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-mathematics": "^3.35.3",
+    "@tiptap/extension-placeholder": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "dompurify": "^3.5.2",
+    "katex": "^0.18.10",
     "lucide-react": "^1.96.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -36,9 +46,26 @@
   "build": {
     "appId": "io.github.jedward925.professor",
     "productName": "Professor",
-    "directories": { "output": "release" },
-    "files": ["dist/**", "package.json", "!node_modules/**"],
-    "electronFuses": { "runAsNode": false, "enableNodeOptionsEnvironmentVariable": false, "onlyLoadAppFromAsar": true },
-    "mac": { "target": "dir", "icon": "build/icon.png", "category": "public.app-category.education", "identity": "-", "hardenedRuntime": false, "minimumSystemVersion": "14.0" }
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "mac": {
+      "target": "dir",
+      "icon": "build/icon.png",
+      "category": "public.app-category.education",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "14.0"
+    }
   }
 }

@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Api, Event } from '../core/core.ts'
+import type { Api, Event as CoreEvent } from '../core/core.ts'
+import type { createPage, PageEvent } from '../electron/page.ts'
+
+export type Event = CoreEvent | PageEvent
 
 type Reply = { value?: any; error?: string }
 declare global { interface Window { bridge: { call(m: string, a: unknown[]): Promise<Reply>; native(m: string, a: unknown[]): Promise<Reply>; on(fn: (e: Event) => void): void; onMenu(fn: (cmd: string) => void): void } } }
 const unwrap = (r: Reply) => { if (r.error) throw new Error(r.error); return r.value }
 export const api = new Proxy({} as Api, { get: (_, m: string) => async (...a: unknown[]) => unwrap(await window.bridge.call(m, a)) })
 const n = (m: string) => (...a: unknown[]) => window.bridge.native(m, a).then(unwrap)
-export const native = { connected: n('connected') as () => Promise<boolean>, connect: n('connect') as (key: string) => Promise<void>, disconnect: n('disconnect'), keyPage: n('keyPage'), theme: n('theme'), folder: n('folder') }
+export const native = { connected: n('connected') as () => Promise<boolean>, connect: n('connect') as (key: string) => Promise<void>, disconnect: n('disconnect'), keyPage: n('keyPage'), theme: n('theme'), folder: n('folder'), visit: n('visit') as (url: string) => Promise<void>, atLogin: n('atLogin') as () => Promise<boolean>, setAtLogin: n('setAtLogin') as (on: boolean) => Promise<void>, tryReminder: n('tryReminder') }
+type PageApi = ReturnType<typeof createPage>
+export const pane = { load: n('pageLoad') as PageApi['pageLoad'], place: n('pagePlace') as (b: { x: number; y: number; width: number; height: number } | null) => Promise<void>, go: n('pageGo') as (to: 'back' | 'forward' | 'reload') => Promise<void>, text: n('pageText') as PageApi['pageText'], time: n('pageTime') as PageApi['pageTime'], seek: n('pageSeek') as PageApi['pageSeek'], leave: n('pageLeave') as PageApi['pageLeave'] }
+export const pending = new Set<() => unknown>()
 
 const hears = new Set<(e: Event) => void>()
 window.bridge.on(e => hears.forEach(f => f(e)))

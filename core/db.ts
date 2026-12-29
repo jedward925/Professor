@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 1
-const V1 = `
+export const SCHEMA_VERSION = 2
+export const V1 = `
 create table settings(key text primary key, value text not null) without rowid;
 create table searches(id integer primary key, subject text not null, level text not null, state text not null, stages text not null default '[]', error text not null default '', found text, made integer not null, dollars real not null default 0);
 create table courses(id integer primary key, title text not null, info text not null, groups text not null, weighed text not null, note text not null, starts text not null, hours integer not null, weeks text not null, materials text not null, made integer not null, trashed integer not null default 0);
@@ -9,6 +9,20 @@ create table items(id integer primary key, course_id integer not null references
 create index items_course on items(course_id, week, position);
 create index items_due on items(done, due);
 create table spend(id integer primary key, what text not null, dollars real not null, at integer not null);
+`
+
+const V2 = `
+create table notes(item_id integer primary key references items(id) on delete cascade, course_id integer not null references courses(id) on delete cascade, html text not null, text text not null, at integer not null);
+create table facts(id integer primary key, course_id integer not null references courses(id) on delete cascade, item_id integer references items(id) on delete set null, kind text not null, front text not null, back text not null, quote text not null default '', spot text not null default '', text text not null, made integer not null, trashed integer not null default 0);
+create index facts_course on facts(course_id);
+create index facts_item on facts(item_id);
+create table cards(id integer primary key, fact_id integer not null references facts(id) on delete cascade, ord integer not null, state integer not null default 0, due_at integer not null default 0, due_day integer not null default 0, stability real not null default 0, difficulty real not null default 0, reps integer not null default 0, lapses integer not null default 0, interval integer not null default 0, step integer not null default 0, last_review integer not null default 0, unique(fact_id, ord));
+create index cards_due on cards(state, due_day);
+create table reviews(id integer primary key, card_id integer not null references cards(id) on delete cascade, rating integer not null, was integer not null, interval integer not null, ms integer not null, at integer not null);
+create index reviews_at on reviews(at);
+create table marks(id integer primary key, url text not null, page integer not null, rects text not null, quote text not null, color text not null, made integer not null);
+create index marks_url on marks(url);
+create table places(url text primary key, spot real not null, page integer not null default 0, at integer not null) without rowid;
 `
 
 export class Db {
@@ -21,6 +35,7 @@ export class Db {
     const v = (this.sql.prepare('pragma user_version').get() as { user_version: number }).user_version
     if (v > SCHEMA_VERSION) throw new Error('These courses were saved by a newer version of Professor.')
     if (v < 1) this.tx(() => { this.sql.exec(V1); this.sql.exec('pragma user_version=1') })
+    if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
   }
   private stmt(q: string) { let s = this.cache.get(q); if (!s) this.cache.set(q, s = this.sql.prepare(q)); return s }
   all<T = any>(q: string, ...p: any[]): T[] { return this.stmt(q).all(...p) as T[] }

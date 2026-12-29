@@ -61,6 +61,25 @@ export const get: Get = (raw, signal) => slot(async () => {
   }
 })
 
+const HEAVY = 120_000_000
+export const pull = (raw: string): Promise<Uint8Array | null> => slot(async () => {
+  const url = safeUrl(raw)
+  if (!url) return null
+  try {
+    const r = await fetcher(url, { headers: { 'user-agent': UA, accept: 'application/pdf,*/*;q=0.8' }, credentials: 'omit', signal: AbortSignal.timeout(90000) })
+    if (!r.ok || !r.body || !safeUrl(r.url || url) || +(r.headers.get('content-length') ?? 0) > HEAVY) { await r.body?.cancel().catch(() => {}); return null }
+    const reader = r.body.getReader(), parts: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value); size += value.length
+      if (size > HEAVY) { await reader.cancel(); return null }
+    }
+    return Buffer.concat(parts)
+  } catch { return null }
+})
+
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…', eacute: 'é' }
 export const decode = (s: string) => s.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Math.min(+n, 0x10ffff))).replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff))).replace(/&([a-z]+);/gi, (m, n) => NAMED[n.toLowerCase()] ?? m)
 export const text = (html: string) => decode(html.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<\/(p|li|tr|h\d|div|section|dd|dt)>|<br\s*\/?>/gi, '\n').replace(/<\/t[dh]>/gi, ' | ').replace(/<[^>]+>/g, ' ')).replace(/[ \t\r\f\v\u00a0]+/g, ' ').replace(/ ?\n[\s|]*/g, '\n').trim()

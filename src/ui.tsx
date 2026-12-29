@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { BookOpen, Dumbbell, FileText, Hammer, PencilLine, Play, X, type LucideIcon } from 'lucide-react'
 import type { ItemKind } from '../core/types.ts'
 
-export function Dialog({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Dialog({ title, onClose, children, footer, wide }: { wide?: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId()
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close() }, [])
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose() }}>
+    <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose() }}>
       <header><h2 id={id}>{title}</h2><button className="icon" aria-label="Close" onClick={onClose}><X size={18} /></button></header>
       <div className="dialog-body">{children}</div>
       {footer && <footer>{footer}</footer>}

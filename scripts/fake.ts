@@ -3,8 +3,20 @@ import type { AddressInfo } from 'node:net'
 
 const link = (l: string, n: number, dir = '/kites/') => `<li><a href="${dir}${l}${n}.pdf">${l === 'hw' ? 'Homework' : l === 'sol' ? 'Homework' : 'Reading'} ${n}${l === 'sol' ? ' Solutions' : ''}</a></li>`
 export const WEB: Record<string, string> = {
-  'https://kites.example.edu/kites/': `<html><title>The Physics of Kites</title><body><main><h1>The Physics of Kites</h1><p>Grading: homework 60%, final exam 40%.</p><ul>${[1, 2, 3].map(n => `<li><a href="https://www.youtube.com/watch?v=kitelectur${n}">Lecture ${n}: Lift ${n}</a></li>${link('reading', n)}${link('hw', n)}${link('sol', n)}`).join('')}<li><a href="/kites/final.pdf">Final Exam</a></li><li><a href="/kites/final-solutions.pdf">Final Exam Solutions</a></li></ul></main></body></html>`,
+  'https://kites.example.edu/kites/': `<html><title>The Physics of Kites</title><body><main><h1>The Physics of Kites</h1><p>Grading: homework 60%, final exam 40%.</p><ul>${[1, 2, 3].map(n => `<li><a href="https://www.youtube.com/watch?v=kitelectur${n}">Lecture ${n}: Lift ${n}</a></li>${n === 2 ? '<li><a href="/kites/chapter2">Reading 2</a></li>' : link('reading', n)}${link('hw', n)}${link('sol', n)}`).join('')}<li><a href="/kites/final.pdf">Final Exam</a></li><li><a href="/kites/final-solutions.pdf">Final Exam Solutions</a></li></ul></main></body></html>`,
   'https://oyc.yale.edu/courses': '<html><title>Courses</title><a href="/astronomy/astr-160">Astrophysics</a></html>',
+}
+const film = `<html><title>Film</title><body style="margin:0;background:#123;color:#fff"><p>Film</p><video></video><script>const v=document.querySelector('video');let t=+new URL(ORIGINAL).searchParams.get('start');Object.defineProperty(v,'duration',{value:3000});Object.defineProperty(v,'currentTime',{get:()=>t,set:x=>{t=x}});v.play=()=>Promise.resolve()</script></body></html>`
+const chapter = '<html><title>Chapter 2</title><body style="font:18px Georgia;margin:40px"><h1>Drag</h1><p id="one">A longer tail adds drag and keeps the kite steady.</p><p><a id="more" href="/kites/reading3.pdf">Read more</a></p></body></html>'
+export function pdf(name: string, pages = 3) {
+  const objs: string[] = [], kids = Array.from({ length: pages }, (_, i) => `${4 + i * 2} 0 R`).join(' ')
+  objs[1] = '<</Type/Catalog/Pages 2 0 R>>'; objs[2] = `<</Type/Pages/Kids[${kids}]/Count ${pages}>>`; objs[3] = '<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>'
+  for (let i = 0; i < pages; i++) { const body = `BT /F1 22 Tf 72 700 Td (${name}, page ${i + 1}) Tj /F1 14 Tf 0 -40 Td (The line pulls the kite into the wind at an angle.) Tj 0 -20 Td (That angle turns moving air into lift.) Tj ET`; objs[4 + i * 2] = `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + i * 2} 0 R>>`; objs[5 + i * 2] = `<</Length ${body.length}>>stream\n${body}\nendstream` }
+  let out = '%PDF-1.4\n'
+  const at: number[] = []
+  for (let i = 1; i < objs.length; i++) { at[i] = out.length; out += `${i} 0 obj${objs[i]}endobj\n` }
+  const x = out.length
+  return out + `xref\n0 ${objs.length}\n0000000000 65535 f \n${at.slice(1).map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size ${objs.length}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`
 }
 const PROPOSAL = { subject: 'Kites', verdict: 'solid', note: 'One complete course exists.', before: [{ topic: 'High school physics', why: 'The course uses forces from the first week.' }], nearby: [], options: [{ title: 'The Physics of Kites', school: 'Example University', teacher: 'A. Flyer', year: '2020', basis: 'full', level: 'Introductory', why: 'It has lectures, homework and a final, all with answers.', missing: ['A midterm'], weeks: 3, sources: [{ url: 'https://kites.example.edu/kites/', title: 'The Physics of Kites', publisher: 'Example University', role: 'main', cost: 'free', use: 'Everything' }, { url: 'https://gone.example.edu/', title: 'Gone', publisher: 'Nobody', role: 'video', cost: 'free', use: 'Nothing' }], books: [{ title: 'Kites', author: 'B. Wind', cost: 'paid', url: '' }] }] }
 
@@ -21,7 +33,7 @@ export async function start() {
   const calls: any[] = []
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://x')
-    if (url.pathname === '/web') { const html = WEB[url.searchParams.get('u')!]; res.writeHead(html ? 200 : 404, { 'content-type': 'text/html' }); return res.end(html ?? '') }
+    if (url.pathname === '/web') { const u = url.searchParams.get('u')!; if (/\.pdf$/.test(u)) { res.writeHead(200, { 'content-type': 'application/pdf' }); return res.end(pdf(u.split('/').pop()!)) } const html = u.includes('/embed/') ? film.replace('ORIGINAL', JSON.stringify(u)) : u.endsWith('/chapter2') ? chapter : WEB[u]; res.writeHead(html ? 200 : 404, { 'content-type': 'text/html' }); return res.end(html ?? '') }
     if (req.headers.authorization !== 'Bearer good') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid API key' } })) }
     if (url.pathname.startsWith('/v1/models/')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'claude-opus-5-6', type: 'model', display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z' })) }
     let raw = ''

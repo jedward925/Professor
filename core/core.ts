@@ -2,13 +2,15 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Brain } from './claude.ts'
 import { Db } from './db.ts'
+import { Desk, type FactInput } from './desk.ts'
 import { find } from './finder.ts'
+import { open } from './open.ts'
 import { plan, shareOf } from './plan.ts'
-import type { Course, CourseCard, CourseInfo, Found, Item, Level, Search, Week } from './types.ts'
+import type { Course, CourseCard, CourseInfo, Found, Item, Lesson, Level, Mark, Material, Rating, Search, Week } from './types.ts'
 
-export interface Settings { theme: 'system' | 'light' | 'dark'; hours: number }
-const SETTINGS: Settings = { theme: 'system', hours: 6 }
-export type Event = { kind: 'search'; id: number } | { kind: 'courses' } | { kind: 'building'; search: number; option: number; weeks: number }
+export interface Settings { theme: 'system' | 'light' | 'dark'; hours: number; newPerDay: number; remind: boolean; remindAt: string; reminded: string }
+const SETTINGS: Settings = { theme: 'system', hours: 6, newPerDay: 20, remind: true, remindAt: '18:00', reminded: '' }
+export type Event = { kind: 'cards' } | { kind: 'search'; id: number } | { kind: 'courses' } | { kind: 'building'; search: number; option: number; weeks: number }
 export interface Want { hours: number; weeks: number; starts: string }
 export interface Due { item: Item; course: string; courseId: number; links: { title: string; url: string }[] }
 const DATE = /^\d{4}-\d\d-\d\d$/
@@ -18,12 +20,17 @@ const apart = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a
 
 export class Core {
   db: Db
+  desk: Desk
+  readonly files: string
   private jobs = new Map<string, AbortController>()
   readonly backups: string
   constructor(public dir: string, private brain: (spent: (dollars: number) => void) => Brain, private tell: (e: Event) => void, private now: () => number = Date.now) {
     this.backups = join(dir, 'backups')
     mkdirSync(this.backups, { recursive: true, mode: 0o700 })
+    this.files = join(dir, 'files')
+    mkdirSync(this.files, { recursive: true, mode: 0o700 })
     this.db = new Db(join(dir, 'professor.db'))
+    this.desk = new Desk(this.db, now, () => this.settings().newPerDay)
     this.db.run(`update searches set state='failed', error='Professor was closed before this search finished.' where state='running'`)
   }
   settings(): Settings { return { ...SETTINGS, ...Object.fromEntries(this.db.all('select * from settings').filter(r => r.key in SETTINGS).map(r => [r.key, JSON.parse(r.value)])) } }
@@ -105,6 +112,25 @@ export class Core {
     }
     return { late, week, ahead }
   }
+  private lesson(id: number): Lesson {
+    const r = this.db.get('select i.*, c.title course, c.materials, c.weeks from items i join courses c on c.id=i.course_id where i.id=? and c.trashed=0', id)
+    if (!r) throw new Error('That lesson no longer exists.')
+    const item = this.item(r), all: Record<string, Material> = JSON.parse(r.materials), parts = item.refs.map(x => all[x]).filter(Boolean), keys = item.keys.map(x => all[x]).filter(k => k && !parts.some(p => p.url === k.url))
+    const order = this.db.all('select id from items where course_id=? order by week, position', r.course_id).map(x => x.id as number), at = order.indexOf(id)
+    return { item, course: r.course, courseId: r.course_id, aim: (JSON.parse(r.weeks) as Week[]).find(w => w.n === item.week)?.aim ?? '', parts, keys: item.done ? keys : [], held: item.done ? 0 : keys.length, inside: item.keys.some(x => all[x] && parts.some(p => p.url === all[x].url)), before: order[at - 1] ?? 0, after: order[at + 1] ?? 0, note: this.desk.note(id) }
+  }
+  reminder(): { title: string; body: string } | null {
+    const s = this.settings(), now = new Date(this.now()), day = local(this.now()), clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    if (!s.remind || s.reminded === day || clock < s.remindAt) return null
+    this.api.setSettings({ reminded: day })
+    return this.nudge()
+  }
+  nudge(): { title: string; body: string } | null {
+    const t = this.today(), c = this.desk.counts(), cards = c.fresh + c.learning + c.review, n = t.late.length + t.week.length, some = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
+    if (!n && !cards) return null
+    const next = [...t.late, ...t.week].slice(0, 2).map(d => d.item.title).join(', ')
+    return { title: n ? t.late.length ? `${some(t.late.length, 'thing')} to catch up on` : `${some(n, 'thing')} left this week` : `${some(cards, 'card')} to review`, body: [n ? `Next: ${next}.` : '', n && cards ? `${some(cards, 'card')} to review.` : ''].filter(Boolean).join(' ') || 'A few minutes is enough.' }
+  }
   private move(id: number, starts: string) {
     if (!DATE.test(starts) || Number.isNaN(Date.parse(starts))) throw new Error('Choose a date.')
     const c = this.course(id), first = c.weeks.find(w => w.items.some(i => !i.done))
@@ -129,6 +155,22 @@ export class Core {
     courses: () => this.courses(),
     course: (id: number) => this.course(id),
     today: () => this.today(),
+    lesson: (id: number) => this.lesson(id),
+    open: (url: string) => open(this.files, url),
+    notes: (q: string, courseId?: number) => this.desk.notes(q, courseId),
+    saveNote: (itemId: number, html: string) => this.desk.saveNote(itemId, html),
+    facts: (o: Parameters<Desk['facts']>[0]) => this.desk.facts(o),
+    saveFact: (f: FactInput) => { const id = this.desk.saveFact(f); this.tell({ kind: 'cards' }); return id },
+    dropFact: (id: number, on: boolean) => { this.desk.dropFact(id, on); this.tell({ kind: 'cards' }) },
+    counts: (courseId?: number) => this.desk.counts(courseId),
+    study: (courseId?: number, prefer?: number) => this.desk.study(courseId, prefer),
+    answer: (id: number, rating: Rating, ms: number) => { this.desk.answer(id, rating, ms); this.tell({ kind: 'cards' }) },
+    undo: () => { const id = this.desk.undo(); this.tell({ kind: 'cards' }); return id },
+    marks: (url: string) => this.desk.marks(url),
+    addMark: (m: Omit<Mark, 'id'>) => this.desk.addMark(m),
+    dropMark: (id: number) => this.desk.dropMark(id),
+    place: (url: string) => this.desk.place(url),
+    setPlace: (url: string, spot: number, page?: number) => this.desk.setPlace(url, spot, page),
     check: (id: number, on: boolean) => { this.db.run('update items set done=? where id=?', on ? this.now() : 0, id) },
     move: (id: number, starts: string) => this.move(id, starts),
     drop: (id: number, on: boolean) => { this.db.run('update courses set trashed=? where id=?', on ? this.now() : 0, id) },

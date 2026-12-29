@@ -26,3 +26,17 @@ export interface CourseInfo { subject: string; option: Omit<Option, 'materials' 
 export interface Course { id: number; title: string; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share }
 export interface Share { real: number; made: number; percent: number }
 export interface CourseCard { id: number; title: string; school: string; weeks: number; week: number; done: number; total: number; next: string; share: Share }
+
+export type Rating = 1 | 2 | 3 | 4
+export type FactKind = 'ask' | 'fill'
+export interface Card { id: number; fact_id: number; ord: number; state: 0 | 1 | 2 | 3; due_at: number; due_day: number; stability: number; difficulty: number; reps: number; lapses: number; interval: number; step: number; last_review: number }
+export interface Fact { id: number; courseId: number; itemId: number | null; kind: FactKind; front: string; back: string; quote: string; spot: string; made: number }
+export interface FactRow extends Fact { course: string; item: string; due: string }
+export interface Tally { fresh: number; learning: number; review: number }
+export interface Study { next: { card: Card; fact: FactRow; previews: Record<Rating, string> } | null; counts: Tally; waitUntil: number; undo: boolean }
+export interface Note { itemId: number; courseId: number; title: string; course: string; week: number; html: string; at: number }
+export type Color = 'yellow' | 'green' | 'blue' | 'pink'
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Mark { id: number; url: string; page: number; rects: Rect[]; quote: string; color: Color }
+export type Opened = { kind: 'pdf'; url: string; file: string } | { kind: 'video'; url: string; id: string } | { kind: 'page'; url: string }
+export interface Lesson { item: Item; course: string; courseId: number; aim: string; parts: Material[]; keys: Material[]; held: number; inside: boolean; before: number; after: number; note: string }

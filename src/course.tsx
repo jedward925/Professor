@@ -64,11 +64,11 @@ export function Row({ item: i, mats, keys = [], course, again }: { item: Item; m
       <input type="checkbox" checked={!!i.done} aria-label={`${i.title} is done`} onChange={e => check(e.target.checked)} />
       <KindIcon kind={i.kind} />
       <div>
-        <span className="t">{mats.length === 1 ? <Out url={mats[0].url}>{i.title}</Out> : i.title}</span>
+        <span className="t">{mats.length ? <button className="link" onClick={() => go('study/' + i.id)}>{i.title}</button> : i.title}</span>
         <small>{[kindName(i.kind), time(i.minutes), i.group.toLowerCase().startsWith(kindName(i.kind).toLowerCase()) ? '' : i.group, course].filter(Boolean).join(', ')}</small>
-        {mats.length > 1 && <ul className="parts">{mats.map(m => <li key={m.url}><Out url={m.url}>{m.title}</Out></li>)}</ul>}
+        {mats.length > 1 && <ul className="parts">{mats.map((m, n) => <li key={m.url}><button className="link" onClick={() => go(`study/${i.id}/${n}`)}>{m.title}</button></li>)}</ul>}
         {i.made && <small className="made">No real one exists. Professor will write it once grading is added.</small>}
-        {!!apart.length && (i.done ? <small className="key"><KeyRound size={13} />{apart.map((k, n) => <Out key={k.id} url={k.url}>{apart.length > 1 ? `Official answers ${n + 1}` : 'Official answers'}</Out>)}</small> : <small className="key"><KeyRound size={13} />Official answers open when you finish</small>)}
+        {!!apart.length && (i.done ? <small className="key"><KeyRound size={13} />{apart.map((k, n) => <button key={k.id} className="link" onClick={() => go(`study/${i.id}/${mats.length + n}`)}>{apart.length > 1 ? `Official answers ${n + 1}` : 'Official answers'}</button>)}</small> : <small className="key"><KeyRound size={13} />Official answers open when you finish</small>)}
         {inside && !i.done && <small className="key"><KeyRound size={13} />The answers are in the same file, so stop before you reach them</small>}
       </div>
     </li>
