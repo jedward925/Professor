@@ -39,7 +39,7 @@ try {
     await shot('04-results')
   })
   await step('builds a syllabus', async () => {
-    await btn('Take this course').click(); await p.getByLabel('First day').fill(await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 9); return d.toLocaleDateString('en-CA') })); await shot('05-take')
+    assert(await btn('Take this course').isDisabled()); await p.getByLabel('High school physics').click(); await p.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Take this course' && !b.disabled)); await btn('Take this course').click(); await p.getByLabel('First day').fill(await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 9); return d.toLocaleDateString('en-CA') })); await shot('05-take')
     await btn('Build my syllabus').click(); await p.getByText('Schedule', { exact: true }).waitFor()
     await p.getByText('91% real material').waitFor(); await p.getByText('Based on the weights the course published.').waitFor()
     assert.equal(await p.getByText('Invented lecture').count(), 0)
@@ -122,6 +122,10 @@ try {
     await btn('Start the clock').click(); await p.getByRole('timer').waitFor(); await p.locator('.textLayer span', { hasText: 'final.pdf, page 1' }).waitFor(); assert.equal(await p.getByRole('radio', { name: 'Notes' }).count(), 0); await answers.click(); await p.keyboard.type('All of it'); await shot('31-exam')
     await openCourse(); await nav('Today'); await p.getByText('Final exam is in progress').waitFor(); await btn('Continue').click(); await answers.getByText('All of it').waitFor(); await hand(); await p.getByText('Suggested, 16 of 20 points').waitFor()
     await openCourse(); await nav('Today'); await p.getByText('Final exam is turned in and needs a grade').waitFor(); await shot('32-waiting')
+  }, 'work')
+  await step('stops at the monthly limit', async () => {
+    await btn('Settings').click(); const box = p.getByLabel('Monthly limit in dollars'); assert.equal(await box.inputValue(), '10'); await shot('36-limit'); await box.fill('0.5'); await box.press('Enter'); await p.waitForTimeout(200)
+    const n = fake.calls.length; await search('Kites over limit'); await p.getByText('would go over your monthly limit').waitFor(); assert.equal(fake.calls.length, n); await btn('Settings').click(); await box.fill('10'); await box.press('Enter')
   }, 'work')
   await step('works with the free model and no key', async () => {
     await btn('Settings').click(); await p.getByRole('radio', { name: 'Free model on this Mac' }).click(); await btn('Download').waitFor(); await shot('33-local'); await btn('Download').click(); await p.getByText('Ready.').waitFor()

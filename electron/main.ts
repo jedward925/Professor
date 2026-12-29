@@ -116,7 +116,7 @@ else {
       ? async (u, i) => { const r = await fetch(process.env.PROFESSOR_WEB + encodeURIComponent(u), { signal: i.signal }); Object.defineProperty(r, 'url', { value: u }); return r }
       : (u, i) => net.fetch(u, i as Parameters<typeof net.fetch>[1]))
     try {
-      core = new Core(join(app.getPath('userData'), 'Courses'), spent => { if (core.settings().ai === 'local') { const k = searchKey.read(); return local(call, k ? webSearch(call, k) : freeSearch, host) } const k = keys.read(); if (!k) throw new Error('Connect Claude in Settings first.'); return claude(k, spent, base) }, send, tools)
+      core = new Core(join(app.getPath('userData'), 'Courses'), meter => { if (core.settings().ai === 'local') { const k = searchKey.read(); return local(call, k ? webSearch(call, k) : freeSearch, host) } const k = keys.read(); if (!k) throw new Error('Connect Claude in Settings first.'); return claude(k, meter, base) }, send, tools)
     } catch (e) {
       dialog.showErrorBox('Professor could not open your courses', `${e instanceof Error ? e.message : e}\n\nNothing was changed.`)
       return app.quit()

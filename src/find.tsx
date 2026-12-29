@@ -45,8 +45,8 @@ export function SearchPage({ id }: { id: number }) {
   return (
     <Page title={f.subject || s.subject}>
       {f.note && <p className="lead">{f.note}</p>}
-      {!!f.before.length && <section><h2>What to know first</h2><ul className="before">{f.before.map(b => <li key={b.topic}><b>{b.topic}.</b> {b.why} <button className="link" onClick={() => retry(b.topic)}>Find a course</button></li>)}</ul></section>}
-      {f.options.map((o, i) => <OptionView key={i} o={o} onTake={() => setTake(i)} />)}
+      {!!f.before.length && <section><h2>What to know first</h2><p>Tick what you have already learned. Professor sets up a course, and spends money on it, only once everything here is ticked.</p><ul className="before ticks">{f.before.map(b => <li key={b.topic}><label><input type="checkbox" checked={!s.unmet.includes(b.topic)} onChange={e => attempt(async () => { await api.know(b.topic, e.target.checked); again() })} /><span><b>{b.topic}.</b> {b.why}</span></label><button className="link" onClick={() => retry(b.topic)}>Find a course</button></li>)}</ul></section>}
+      {f.options.map((o, i) => <OptionView key={i} o={o} ready={!s.unmet.length} onTake={() => setTake(i)} />)}
       {!f.options.length && <p className="lead">There was not enough good material to build a course on this.</p>}
       {!!f.nearby.length && <section><h2>Close subjects with more material</h2><div className="row wrap">{f.nearby.map(n => <button key={n} onClick={() => retry(n)}>{n}</button>)}</div></section>}
       {take !== null && <Take search={id} option={take} o={f.options[take]} onClose={() => setTake(null)} />}
@@ -59,10 +59,10 @@ const BASIS = { full: 'One full course', combined: 'Combined from several course
 const has = (c: Counts) => c.answers && c.examAnswers ? 'Official answers for homework and exams' : c.answers ? 'Official answers for homework' : c.examAnswers ? 'Official answers for exams' : ''
 const status = (x: Source) => [x.cost === 'signup' ? 'free account needed' : x.cost === 'paid' ? 'costs money' : '', x.state === 'blocked' ? 'could not be checked' : ''].filter(Boolean).join(', ')
 
-function OptionView({ o, onTake }: { o: Option; onTake: () => void }) {
+function OptionView({ o, ready, onTake }: { o: Option; ready: boolean; onTake: () => void }) {
   return (
     <article className="option">
-      <div className="top"><div><h2>{o.title}</h2><p className="quiet">{[o.school, o.teacher, o.year].filter(Boolean).join(', ')}</p></div><button className="primary" onClick={onTake}>Take this course<ArrowRight size={16} /></button></div>
+      <div className="top"><div><h2>{o.title}</h2><p className="quiet">{[o.school, o.teacher, o.year].filter(Boolean).join(', ')}</p></div><button className="primary" disabled={!ready} title={ready ? undefined : 'First learn what it expects you to know'} onClick={onTake}>Take this course<ArrowRight size={16} /></button></div>
       <p>{o.why}</p>
       <p className="tags"><span>{BASIS[o.basis]}</span>{o.level && <span>{o.level}</span>}<span>About {plural(o.weeks, 'week')}</span>{has(o.counts) && <span className="good">{has(o.counts)}</span>}</p>
       <dl className="counts">{COUNTS.filter(([k]) => o.counts[k]).map(([k, one, many]) => <div key={k}><dt>{o.counts[k] === 1 ? one : many}</dt><dd>{o.counts[k]}</dd></div>)}</dl>

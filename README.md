@@ -7,7 +7,7 @@ This is an early version. It covers the whole path from finding a course to conf
 ## What it does
 
 - **Find a course.** Type any subject, from linear algebra to bread baking. An AI model searches for university courses, open textbooks and lecture series, and Professor opens each page itself and counts what is there: videos, readings, homework sets and exams. Pages that do not exist are dropped.
-- **Says what is missing.** Each option lists its gaps, such as a course with no exams or no published answers, and what you should already know before you start.
+- **Says what is missing.** Each option lists its gaps, such as a course with no exams or no published answers, and what you should already know before you start. Professor does not set up a course, or spend anything on it, until you have ticked everything it expects you to know.
 - **Builds a syllabus.** Choose a first day, your hours a week and a length. Scheduled items link to the real pages they come from. When a course publishes how it is graded, those weights are used. When it does not, the AI suggests weights and the app says so.
 - **Real material first.** When nothing real exists for a needed assignment, the syllabus marks the gap, and each course shows what share of it is real. Only for those gaps can the app write an assignment, and it is always labeled as written by AI.
 - **Answers stay shut.** The official answers appear once you turn the work in or mark it as done.
@@ -40,7 +40,7 @@ Professor links to material and does not host it. It knows the layout of MIT Ope
 
 You choose in Settings.
 
-- **Claude Opus 5.6**, through your own API key from the [Claude Platform](https://platform.claude.com), which bills your account. This is separate from a Claude subscription. In testing, finding courses for a subject was estimated at $0.34 to $0.60, and building a syllabus at about $0.30. Settings shows an estimate of what you have spent. Web search has to be turned on in your Claude Platform account.
+- **Claude Opus 5.6**, through your own API key from the [Claude Platform](https://platform.claude.com), which bills your account. This is separate from a Claude subscription. In testing, finding courses for a subject was estimated at $0.34 to $0.60, and building a syllabus at about $0.30. Settings shows an estimate of what you have spent. Professor stops before a monthly limit, which is $10 unless you change it. Web search has to be turned on in your Claude Platform account.
 - **Inkling 2 Mini**, a free model that runs on your Mac through [Ollama](https://ollama.com). It needs no key or account, a 19 GB download, and works best with 32 GB of memory. This option is new and has been tested much less than Claude. By default it searches MIT OpenCourseWare, Open Yale Courses, OpenStax, the Open Textbook Library, Wikiversity and Wikibooks, which cover most school subjects and few hobbies or trades. With a key from an Ollama account it can search the whole web.
 
 ## Install
