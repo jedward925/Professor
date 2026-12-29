@@ -32,10 +32,11 @@ export function CoursePage({ id }: { id: number }) {
       <div className="facts">
         <div><b>{done} of {items.length}</b><span>done</span><progress value={done} max={items.length} aria-label="Progress" /></div>
         <div><b>{plural(c.weeks.length, 'week')}</b><span>{date(c.weeks[0].starts)} to {date(c.weeks.at(-1)!.items[0].due)}, {c.hours} hours a week</span></div>
-        <div><b>{c.share.percent}% real material</b><span>{c.share.made ? `${plural(c.share.made, 'assignment')} for Professor to write` : 'Nothing written by AI'}</span></div>
+        <div><b>{c.share.percent}% real material</b><span>{c.share.made ? `${plural(c.share.made, 'assignment')} written by AI, where no real one exists` : 'Nothing written by AI'}</span></div>
       </div>
       {c.note && <p>{c.note}</p>}
-      {!!c.groups.length && <section><h2>How your grade is made up</h2><table><tbody>{c.groups.map(g => <tr key={g.name}><th scope="row">{g.name}</th><td><progress value={g.percent} max={100} aria-label={g.name} />{g.percent}%</td></tr>)}</tbody></table><small className="quiet">{c.weighed === 'published' ? 'Based on the weights the course published.' : 'The course did not publish weights, so Claude suggested these.'}</small></section>}
+      {!!c.groups.length && <section><h2>{c.standing.score === null ? 'How your grade is made up' : `Your grade so far: ${Math.round(c.standing.score)}%`}</h2><table><thead><tr><th scope="col">Part</th><th scope="col">Weight</th><th scope="col">Graded</th><th scope="col">Score</th></tr></thead><tbody>{c.standing.groups.map(g => <tr key={g.name}><th scope="row">{g.name}</th><td>{g.percent}%</td><td>{g.graded} of {g.total}</td><td>{g.score === null ? '' : `${Math.round(g.score)}%`}</td></tr>)}</tbody></table><small className="quiet">{c.weighed === 'published' ? 'Based on the weights the course published.' : 'The course did not publish weights, so AI suggested these.'}</small></section>}
+      {!!c.info.before.length && now <= 1 && <section><h2>What to know first</h2><ul className="before">{c.info.before.map(b => <li key={b.topic}><b>{b.topic}.</b> {b.why} <button className="link" onClick={() => attempt(async () => { go('search/' + await api.find(b.topic, 'new')) })}>Find a course</button></li>)}</ul></section>}
       <section className="weeks"><h2>Schedule</h2>{c.weeks.map(w => <WeekView key={w.n} c={c} w={w} open={w.n === now} late={w.items.some(i => !i.done && i.due < today)} again={again} />)}</section>
       <Sources c={c} />
       {move && <Move c={c} onClose={() => setMove(false)} again={again} />}
@@ -44,6 +45,8 @@ export function CoursePage({ id }: { id: number }) {
   )
 }
 
+const standing = (s?: Course['scores'][number]) => s?.state === 'graded' ? `${s.percent}%` : s?.state === 'in' ? 'Turned in' : undefined
+
 function WeekView({ c, w, open, late, again }: { c: Course; w: Course['weeks'][number]; open: boolean; late: boolean; again: () => void }) {
   const left = w.items.filter(i => !i.done).length, ref = useRef<HTMLDetailsElement>(null)
   useEffect(() => { if (open && ref.current) ref.current.open = true }, [open])
@@ -51,12 +54,12 @@ function WeekView({ c, w, open, late, again }: { c: Course; w: Course['weeks'][n
     <details ref={ref}>
       <summary><ChevronRight size={17} /><span className="n">Week {w.n}</span><b>{w.title}</b><small>{left ? `${late ? 'Was due' : 'Due'} ${date(w.items[0].due)}` : 'Done'}</small></summary>
       {w.aim && <p className="quiet">{w.aim}</p>}
-      <ul className="items">{w.items.map(i => <Row key={i.id} item={i} mats={i.refs.map(r => c.materials[r]).filter(Boolean)} keys={i.keys.map(r => c.materials[r]).filter(Boolean)} again={again} />)}</ul>
+      <ul className="items">{w.items.map(i => <Row key={i.id} item={i} mark={standing(c.scores[i.id])} mats={i.refs.map(r => c.materials[r]).filter(Boolean)} keys={i.keys.map(r => c.materials[r]).filter(Boolean)} again={again} />)}</ul>
     </details>
   )
 }
 
-export function Row({ item: i, mats, keys = [], course, again }: { item: Item; mats: Pick<Material, 'title' | 'url'>[]; keys?: Material[]; course?: string; again: () => void }) {
+export function Row({ item: i, mats, keys = [], course, mark, again }: { item: Item; mark?: string; mats: Pick<Material, 'title' | 'url'>[]; keys?: Material[]; course?: string; again: () => void }) {
   const check = (on: boolean) => attempt(async () => { await api.check(i.id, on); again() })
   const inside = keys.some(k => mats.some(m => m.url === k.url)), apart = keys.filter(k => !mats.some(m => m.url === k.url))
   return (
@@ -64,10 +67,10 @@ export function Row({ item: i, mats, keys = [], course, again }: { item: Item; m
       <input type="checkbox" checked={!!i.done} aria-label={`${i.title} is done`} onChange={e => check(e.target.checked)} />
       <KindIcon kind={i.kind} />
       <div>
-        <span className="t">{mats.length ? <button className="link" onClick={() => go('study/' + i.id)}>{i.title}</button> : i.title}</span>
+        <span className="t"><button className="link" onClick={() => go('study/' + i.id)}>{i.title}</button>{mark && <span className="mark">{mark}</span>}</span>
         <small>{[kindName(i.kind), time(i.minutes), i.group.toLowerCase().startsWith(kindName(i.kind).toLowerCase()) ? '' : i.group, course].filter(Boolean).join(', ')}</small>
         {mats.length > 1 && <ul className="parts">{mats.map((m, n) => <li key={m.url}><button className="link" onClick={() => go(`study/${i.id}/${n}`)}>{m.title}</button></li>)}</ul>}
-        {i.made && <small className="made">No real one exists. Professor will write it once grading is added.</small>}
+        {i.made && <small className="made">No real one exists, so AI writes this one</small>}
         {!!apart.length && (i.done ? <small className="key"><KeyRound size={13} />{apart.map((k, n) => <button key={k.id} className="link" onClick={() => go(`study/${i.id}/${mats.length + n}`)}>{apart.length > 1 ? `Official answers ${n + 1}` : 'Official answers'}</button>)}</small> : <small className="key"><KeyRound size={13} />Official answers open when you finish</small>)}
         {inside && !i.done && <small className="key"><KeyRound size={13} />The answers are in the same file, so stop before you reach them</small>}
       </div>

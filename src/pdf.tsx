@@ -48,7 +48,7 @@ export function PdfView({ file, url, title, jump, lead, actions, onSend }: { lea
   const by = (d: number) => setZoom(z => memory.zoom = Math.max(0.5, Math.min(3, z + d)))
   const keep = () => { clearTimeout(post.current); if (place.current) api.setPlace(url, place.current.part, place.current.page).catch(() => {}) }
   useEffect(() => {
-    const task = pdfjs.getDocument({ url: '/files/' + file, cMapUrl: '/pdf/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdf/standard_fonts/', wasmUrl: '/pdf/wasm/' })
+    const task = pdfjs.getDocument({ url: file.startsWith('/') ? file : '/files/' + file, cMapUrl: '/pdf/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdf/standard_fonts/', wasmUrl: '/pdf/wasm/' })
     let live = true
     Promise.all([task.promise, api.place(url)]).then(([d, p]) => { if (!live) return; place.current = jump ? { page: jump.page, part: 0 } : p?.page ? { page: Math.min(p.page, d.numPages), part: p.spot } : { page: 1, part: 0 }; setAt(place.current.page); setDoc(d) }, () => { if (live) setError('This file could not be shown here. Use Open in browser instead.') })
     return () => { live = false; keep(); setDoc(null); task.destroy() }

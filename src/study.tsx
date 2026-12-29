@@ -1,26 +1,35 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Clock, KeyRound, Layers, NotebookPen, Plus, RotateCw } from 'lucide-react'
-import type { Lesson, Material, Opened } from '../core/types.ts'
+import type { Lesson, Material, Opened, WorkFile } from '../core/types.ts'
 import type { Web } from '../electron/page.ts'
 import { api, attempt, go, native, pane, pending, toast, useData, useEvent } from './api.ts'
 import { CardForm, type Draft } from './cards.tsx'
 import { RichText } from './editor.tsx'
 import { esc, Html, para } from './html.tsx'
 import { PdfView } from './pdf.tsx'
-import { KindIcon, kindName, Seg } from './ui.tsx'
+import { Cover, PaperView, Timer, Unwritten, WorkPanel } from './work.tsx'
+import { KindIcon, Seg } from './ui.tsx'
 
 const clock = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(Math.floor(s) % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}` }
+type Side = '' | 'work' | 'notes' | 'cards'
+type Tab = { name: string; key?: boolean; m?: Material; paper?: 'questions' | 'answers'; file?: WorkFile; photos?: WorkFile[] }
 interface At { part: number; where: string; n: number }
 type Send = (text: string, where: string, label: string, to: 'card' | 'note') => void
 
 export function StudyPage({ id, part, where }: { id: number; part: number; where: string }) {
   const [l, again, error] = useData(() => api.lesson(id), [id])
-  const [at, setAt] = useState<At>({ part, where, n: 0 }), [side, setSide] = useState<'notes' | 'cards'>('notes'), [film, setFilm] = useState(false), [draft, setDraft] = useState<Draft | null>(null), [width, setWidth] = useState(() => +(localStorage.getItem('side') ?? 380))
+  const [at, setAt] = useState<At>({ part, where, n: 0 }), [side, setSide] = useState<Side>(''), [film, setFilm] = useState(false), [draft, setDraft] = useState<Draft | null>(null), [width, setWidth] = useState(() => +(localStorage.getItem('side') ?? 380))
   const editor = useRef<Editor | null>(null), waiting = useRef('')
   useEffect(() => { setAt(a => ({ part, where, n: a.n + 1 })) }, [part, where])
   useLayoutEffect(() => { document.documentElement.style.setProperty('--side', width + 'px'); localStorage.setItem('side', String(width)) }, [width])
-  const tabs = useMemo(() => l ? [...l.parts.map(m => ({ m, key: false })), ...l.keys.map(m => ({ m, key: true }))] : [], [l])
+  useEvent(e => { if (e.kind === 'work' && e.item === id) again() })
+  const tabs = useMemo((): Tab[] => {
+    if (!l) return []
+    const mine = l.work?.files ?? [], photos = mine.filter(f => f.type === 'photo')
+    return [...l.paper ? [{ name: l.item.title, paper: 'questions' as const }] : l.parts.map(m => ({ name: m.title, m })), ...l.keys.map((m, i) => ({ name: `Official answers${l.keys.length > 1 ? ' ' + (i + 1) : ''}`, m, key: true })), ...l.paper && l.item.done ? [{ name: 'Answers', key: true, paper: 'answers' as const }] : [],
+      ...photos.length ? [{ name: photos.length > 1 ? 'Your photos' : 'Your photo', photos }] : [], ...mine.filter(f => f.type === 'pdf').map(file => ({ name: file.name, file }))]
+  }, [l])
   const now = tabs[Math.min(at.part, tabs.length - 1)], index = Math.max(0, Math.min(at.part, tabs.length - 1))
   const link = useCallback((h: string) => { const [, page, a, b, c] = h.split('/'); if (page === 'study' && +a === id) setAt(x => ({ part: +b || 0, where: c ?? '', n: x.n + 1 })); else location.hash = h }, [id])
   const write = (html: string) => { const e = editor.current; if (e) e.chain().focus('end').insertContent(html).run(); else waiting.current += html }
@@ -30,29 +39,41 @@ export function StudyPage({ id, part, where }: { id: number; part: number; where
   }
   if (error) return <div className="page"><p className="quiet">{error}</p><p><button onClick={() => go('today')}>Go to Today</button></p></div>
   if (!l) return null
-  const done = async () => { const on = !l.item.done; if (await attempt(async () => { await api.check(id, on); return true })) { again(); if (on) toast(l.held ? 'Done. The official answers are open now.' : 'Done', l.after ? { label: 'Next', run: () => go('study/' + l.after) } : undefined) } }
+  const does = !['watch', 'read'].includes(l.item.kind), open = !l.item.done && l.work?.state !== 'in' && l.work?.state !== 'graded', locked = l.item.kind === 'exam' && open && !l.work?.began && !(l.item.made && !l.paper), sitting = l.item.kind === 'exam' && open && !!l.work?.began
+  const show: Side = sitting || locked ? 'work' : side || (does ? 'work' : 'notes')
+  const see = (f: WorkFile) => { const i = tabs.findIndex(t => t.file?.file === f.file || t.photos?.includes(f)); if (i >= 0) setAt(a => ({ part: i, where: f.type === 'photo' ? f.file : '', n: a.n + 1 })) }
+  const done = async () => { const on = !l.item.done; if (await attempt(async () => { await api.check(id, on); return true })) { again(); if (on) toast(l.held ? `Done. The ${l.paper ? '' : 'official '}answers are open now.` : 'Done', l.after ? { label: 'Next', run: () => go('study/' + l.after) } : undefined) } }
   const drag = (e: React.PointerEvent) => { const el = e.currentTarget; el.setPointerCapture(e.pointerId); const move = (m: PointerEvent) => setWidth(Math.max(300, Math.min(innerWidth - 420, innerWidth - m.clientX))); el.addEventListener('pointermove', move as never); el.addEventListener('pointerup', () => el.removeEventListener('pointermove', move as never), { once: true }) }
   return (
     <div className="desk">
       <header><button className="icon" aria-label={`Back to ${l.course}`} title={`Back to ${l.course}`} onClick={() => go('course/' + l.courseId)}><ArrowLeft size={17} /></button><KindIcon kind={l.item.kind} /><div className="grow"><h1 className="clip">{l.item.title}</h1><small className="clip">{l.course}, week {l.item.week}</small></div>
-        <button className={l.item.done ? 'done' : 'primary'} aria-pressed={!!l.item.done} onClick={done}><Check size={15} />{l.item.done ? 'Done' : 'Mark as done'}</button>
+        {sitting && l.work!.minutes > 0 && <Timer began={l.work!.began} minutes={l.work!.minutes} />}
+        {!sitting && !locked && (l.work?.state === 'in' || l.work?.state === 'graded' ? <span className="done row"><Check size={16} />Turned in</span> : <button className={l.item.done ? 'done' : does ? '' : 'primary'} aria-pressed={!!l.item.done} onClick={done}><Check size={15} />{l.item.done ? 'Done' : 'Mark as done'}</button>)}
         <button className="icon" aria-label="Previous lesson" title="Previous lesson" disabled={!l.before} onClick={() => go('study/' + l.before)}><ChevronLeft size={18} /></button><button className="icon" aria-label="Next lesson" title="Next lesson" disabled={!l.after} onClick={() => go('study/' + l.after)}><ChevronRight size={18} /></button></header>
       <div className="left">
-        {tabs.length > 1 && <div className="tabs" role="tablist" aria-label="Parts of this lesson">{tabs.map((t, i) => <button key={i} role="tab" aria-selected={i === index} title={t.m.title} onClick={() => setAt(a => ({ part: i, where: '', n: a.n + 1 }))}>{t.key && <KeyRound size={13} />}<span className="clip">{t.key ? `Official answers${l.keys.length > 1 ? ' ' + (i - l.parts.length + 1) : ''}` : t.m.title}</span></button>)}</div>}
-        {now ? <Viewer key={now.m.url} m={now.m} at={at} onFilm={setFilm} onSend={send} /> : <p className="blank">{l.item.made ? 'No real assignment exists for this one. Professor will write it once grading is added.' : 'This lesson has nothing to open.'}</p>}
+        {tabs.length > 1 && !locked && <div className="tabs" role="tablist" aria-label="Parts of this lesson">{tabs.map((t, i) => <button key={i} role="tab" aria-selected={i === index} title={t.name} onClick={() => setAt(a => ({ part: i, where: '', n: a.n + 1 }))}>{t.key && <KeyRound size={13} />}<span className="clip">{t.name}</span></button>)}</div>}
+        {locked ? <Cover key={id} l={l} /> : l.item.made && !l.paper ? <Unwritten l={l} /> : !now ? <p className="blank">This lesson has nothing to open.</p>
+          : now.m ? <Viewer key={now.m.url} m={now.m} at={at} onFilm={setFilm} onSend={send} /> : now.paper ? <PaperView l={l} answers={now.paper === 'answers'} />
+          : now.file ? <PdfView key={now.file.file} file={'/work/' + now.file.file} url={'work:' + now.file.file} title={now.file.name} jump={null} actions={null} onSend={(t, p, to) => send(t, 'p' + p, `${now.file!.name}, page ${p}`, to)} /> : <Photos list={now.photos!} at={at} />}
       </div>
       <div className="divider" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" aria-valuenow={width} tabIndex={0} onPointerDown={drag} onKeyDown={e => { const d = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0; if (d) setWidth(w => Math.max(300, Math.min(innerWidth - 420, w + d))) }} />
       <aside className="side" aria-label="Notes and cards">
         {l.aim && <p className="aim"><b>This week</b> {l.aim}</p>}
-        {(l.held > 0 || l.inside && !l.item.done) && <p className="aim key"><KeyRound size={13} />{l.held ? 'The official answers open when you mark this as done.' : 'The answers are in the same file, so stop before you reach them.'}</p>}
-        <Seg label="Side panel" value={side} onChange={setSide} options={[['notes', 'Notes'], ['cards', 'Cards']]} />
-        <div className="fill" hidden={side !== 'notes'}><Notes key={id} l={l} index={index} film={film} onReady={e => { editor.current = e; if (waiting.current) { write(waiting.current); waiting.current = '' } }} onLink={link} /></div>
-        {side === 'cards' && <Cards l={l} index={index} film={film} draft={draft} setDraft={setDraft} />}
+        {(l.held > 0 || l.inside && !l.item.done) && !locked && <p className="aim key"><KeyRound size={13} />{l.held ? `The ${l.paper ? '' : 'official '}answers open when you turn this in${sitting ? '' : ' or mark it as done'}.` : 'The answers are in the same file, so stop before you reach them.'}</p>}
+        {!sitting && !locked && <Seg label="Side panel" value={show} onChange={setSide} options={[...does ? [['work', 'Work'] as [Side, string]] : [], ['notes', 'Notes'], ['cards', 'Cards']]} />}
+        {does && !locked && <div className="fill" hidden={show !== 'work'}><WorkPanel key={id} l={l} onShow={see} onCard={d => { setDraft(d); setSide('cards') }} again={again} /></div>}
+        <div className="fill" hidden={show !== 'notes'}><Notes key={id} l={l} index={index} film={film} onReady={e => { editor.current = e; if (waiting.current) { write(waiting.current); waiting.current = '' } }} onLink={link} /></div>
+        {show === 'cards' && <Cards l={l} index={index} film={film} draft={draft} setDraft={setDraft} />}
       </aside>
     </div>
   )
 }
 
+function Photos({ list, at }: { list: WorkFile[]; at: At }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (at.where) box.current?.querySelector(`[data-file="${CSS.escape(at.where)}"]`)?.scrollIntoView({ block: 'start' }) }, [at])
+  return <section className="viewer" aria-label="Your photos"><div className="viewbar"><span className="grow clip">{list.length > 1 ? 'Your photos' : 'Your photo'}</span></div><div className="pages photos" ref={box}>{list.map(f => <img key={f.file} data-file={f.file} src={'/work/' + f.file} alt={f.name} />)}</div></section>
+}
 function Viewer({ m, at, onFilm, onSend }: { m: Material; at: At; onFilm: (on: boolean) => void; onSend: Send }) {
   const [found, , error] = useData(() => api.open(m.url), [m.url]), [whole, setWhole] = useState(false), o: Opened | undefined = whole && found ? { kind: 'page', url: m.url } : found, [extra, setExtra] = useState<Opened | null>(null), tried = useRef('')
   useEffect(() => { setExtra(null); if (at.where) setWhole(false) }, [at])
@@ -116,7 +137,7 @@ function Notes({ l, index, film, onReady, onLink }: { l: Lesson; index: number; 
 function Cards({ l, index, film, draft, setDraft }: { l: Lesson; index: number; film: boolean; draft: Draft | null; setDraft: (d: Draft | null) => void }) {
   const [list, again] = useData(() => api.facts({ itemId: l.item.id }), [l.item.id])
   useEvent(e => { if (e.kind === 'cards') again() })
-  const fresh = async () => { const t = film ? await pane.time().catch(() => 0) : 0, m = [...l.parts, ...l.keys][index]; setDraft({ kind: 'ask', front: '', back: '', quote: m ? m.title + (film ? `, ${clock(t)}` : '') : '', spot: `${index}/${film ? t : ''}`, courseId: l.courseId, itemId: l.item.id }) }
+  const fresh = async () => { const t = film ? await pane.time().catch(() => 0) : 0, m = [...l.parts, ...l.keys][index]; setDraft({ kind: 'ask', front: '', back: '', quote: m ? m.title + (film ? `, ${clock(t)}` : '') : l.item.title, spot: `${index}/${film ? t : ''}`, courseId: l.courseId, itemId: l.item.id }) }
   if (draft) return <div className="fill cards"><CardForm key={draft.id ?? draft.front} draft={draft} onDone={() => setDraft(null)} /></div>
   return <div className="fill cards"><button onClick={fresh}><Plus size={15} />New card</button>{list?.length ? <ul>{list.map(f => <li key={f.id}><button onClick={() => setDraft(f)}><Html html={f.front.replace(/\{\{c\d+::|\}\}/g, '')} /><small>{f.due}</small></button></li>)}</ul> : list && <p className="quiet">Cards you make here come back for review on the days you are about to forget them.</p>}</div>
 }

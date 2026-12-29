@@ -20,6 +20,10 @@ export function pdf(name: string, pages = 3) {
 }
 const PROPOSAL = { subject: 'Kites', verdict: 'solid', note: 'One complete course exists.', before: [{ topic: 'High school physics', why: 'The course uses forces from the first week.' }], nearby: [], options: [{ title: 'The Physics of Kites', school: 'Example University', teacher: 'A. Flyer', year: '2020', basis: 'full', level: 'Introductory', why: 'It has lectures, homework and a final, all with answers.', missing: ['A midterm'], weeks: 3, sources: [{ url: 'https://kites.example.edu/kites/', title: 'The Physics of Kites', publisher: 'Example University', role: 'main', cost: 'free', use: 'Everything' }, { url: 'https://gone.example.edu/', title: 'Gone', publisher: 'Nobody', role: 'video', cost: 'free', use: 'Nothing' }], books: [{ title: 'Kites', author: 'B. Wind', cost: 'paid', url: '' }] }] }
 
+const flat = (c: any): string => typeof c === 'string' ? c : c.map((b: any) => b.type === 'text' ? b.text : `[${b.type}]`).join('\n')
+const graded = (t: string) => ({ rows: [{ label: '1', question: 'What gives a kite lift?', yours: 'Turning moving air', official: 'The kite turns moving air downward', check: 'Same idea.', verdict: 'full', points: 10, outOf: 10, why: '' }, { label: '2', question: 'Find the lift at \\(v = 4\\)', yours: '\\(L = 8\\)', official: '\\(L = 16\\)', check: 'The speed was not squared.', verdict: 'part', points: 6, outOf: 10, why: 'The speed has to be squared.' }], unread: '', summary: 'You have the idea of lift. Work on the lift formula.', review: [...t.matchAll(/^(\d+) \| Lecture 1$/gm)].map(m => +m[1]) })
+const written = { intro: 'Answer both questions.', questions: [{ text: 'Why does a longer tail steady a kite?', points: 10, answer: 'It adds drag behind the kite.', from: 'Reading 2' }, { text: 'Write the lift formula.', points: 10, answer: '\\[L = \\frac{1}{2} \\rho v^2 S C_L\\]', from: 'Lecture 2' }] }
+const reply = (keys: object, t: string) => 'rows' in keys ? graded(t) : 'questions' in keys ? written : schedule(t)
 const schedule = (prompt: string) => {
   const ids = new Map([...prompt.matchAll(/^(a\d+) \| [^|]+ \| (.+)$/gm)].map(m => [m[2], m[1]]))
   const id = (t: string) => ids.get(t) ?? 'missing'
@@ -31,9 +35,13 @@ const schedule = (prompt: string) => {
 
 export async function start() {
   const calls: any[] = []
+  let pulled = false
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://x')
     if (url.pathname === '/web') { const u = url.searchParams.get('u')!; if (/\.pdf$/.test(u)) { res.writeHead(200, { 'content-type': 'application/pdf' }); return res.end(pdf(u.split('/').pop()!)) } const html = u.includes('/embed/') ? film.replace('ORIGINAL', JSON.stringify(u)) : u.endsWith('/chapter2') ? chapter : WEB[u]; res.writeHead(html ? 200 : 404, { 'content-type': 'text/html' }); return res.end(html ?? '') }
+    if (url.pathname === '/api/tags') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ models: pulled ? [{ name: 'inkling-2-mini:latest' }] : [] })) }
+    if (url.pathname === '/api/pull') { for (const completed of [1e9, 10e9, 19e9]) res.write(JSON.stringify({ status: 'pulling', total: 19e9, completed }) + '\n'); pulled = true; return res.end(JSON.stringify({ status: 'success' }) + '\n') }
+    if (url.pathname === '/api/chat') { let raw = ''; req.on('data', d => raw += d).on('end', () => { const b = JSON.parse(raw), n = b.messages.length; calls.push(b); const say = (message: object) => res.end(JSON.stringify({ message, done: true, done_reason: 'stop' }) + '\n'), use = (name: string, args: object) => say({ content: '', tool_calls: [{ function: { name, arguments: args } }] }); if (b.format) return say({ content: JSON.stringify('options' in b.format.properties ? PROPOSAL : reply(b.format.properties, b.messages.at(-1).content)) }); if (n === 2) return use('web_search', { query: 'kites' }); if (n === 4) return use('check_pages', { urls: ['https://kites.example.edu/kites/'] }); say({ content: 'READY' }) }); return }
     if (req.headers.authorization !== 'Bearer good') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid API key' } })) }
     if (url.pathname.startsWith('/v1/models/')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'claude-opus-5-6', type: 'model', display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z' })) }
     let raw = ''
@@ -56,7 +64,7 @@ export async function start() {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const subject = JSON.stringify(b.messages[0].content)
       setTimeout(() => {
-        if (b.output_config?.format) return say([{ type: 'text', text: JSON.stringify(schedule(b.messages[0].content)) }], 'end_turn')
+        if (b.output_config?.format) return say([{ type: 'text', text: JSON.stringify(reply(b.output_config.format.schema.properties, flat(b.messages[0].content))) }], 'end_turn')
         if (/refuse me/.test(subject)) return say([{ type: 'text', text: '' }], 'refusal')
         const turns = b.messages.length
         if (turns === 1) return say([{ type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'kite physics course' } }, { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', content: [] }], 'pause_turn')

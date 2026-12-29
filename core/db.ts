@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 export const V1 = `
 create table settings(key text primary key, value text not null) without rowid;
 create table searches(id integer primary key, subject text not null, level text not null, state text not null, stages text not null default '[]', error text not null default '', found text, made integer not null, dollars real not null default 0);
@@ -25,6 +25,11 @@ create index marks_url on marks(url);
 create table places(url text primary key, spot real not null, page integer not null default 0, at integer not null) without rowid;
 `
 
+const V3 = `
+create table works(item_id integer primary key references items(id) on delete cascade, state text not null default 'draft', html text not null default '', files text not null default '[]', began integer not null default 0, minutes integer not null default 0, sent integer not null default 0, result text, points real, out_of real, error text not null default '');
+create table papers(item_id integer primary key references items(id) on delete cascade, body text not null, at integer not null);
+`
+
 export class Db {
   sql: DatabaseSync
   private cache = new Map<string, ReturnType<DatabaseSync['prepare']>>()
@@ -36,6 +41,7 @@ export class Db {
     if (v > SCHEMA_VERSION) throw new Error('These courses were saved by a newer version of Professor.')
     if (v < 1) this.tx(() => { this.sql.exec(V1); this.sql.exec('pragma user_version=1') })
     if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
+    if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
   }
   private stmt(q: string) { let s = this.cache.get(q); if (!s) this.cache.set(q, s = this.sql.prepare(q)); return s }
   all<T = any>(q: string, ...p: any[]): T[] { return this.stmt(q).all(...p) as T[] }

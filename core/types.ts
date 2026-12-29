@@ -23,7 +23,7 @@ export interface Group { name: string; percent: number }
 export interface Item { id: number; week: number; kind: ItemKind; title: string; refs: string[]; keys: string[]; group: string; minutes: number; made: boolean; due: string; done: number }
 export interface Week { n: number; title: string; aim: string; starts: string; items: Item[] }
 export interface CourseInfo { subject: string; option: Omit<Option, 'materials' | 'outline'>; before: Found['before'] }
-export interface Course { id: number; title: string; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share }
+export interface Course { id: number; title: string; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
 export interface Share { real: number; made: number; percent: number }
 export interface CourseCard { id: number; title: string; school: string; weeks: number; week: number; done: number; total: number; next: string; share: Share }
 
@@ -39,4 +39,11 @@ export type Color = 'yellow' | 'green' | 'blue' | 'pink'
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Mark { id: number; url: string; page: number; rects: Rect[]; quote: string; color: Color }
 export type Opened = { kind: 'pdf'; url: string; file: string } | { kind: 'video'; url: string; id: string } | { kind: 'page'; url: string }
-export interface Lesson { item: Item; course: string; courseId: number; aim: string; parts: Material[]; keys: Material[]; held: number; inside: boolean; before: number; after: number; note: string }
+export interface Lesson { item: Item; course: string; courseId: number; aim: string; parts: Material[]; keys: Material[]; held: number; inside: boolean; before: number; after: number; note: string; work: Work | null; paper: Paper | null; busy: '' | 'grading' | 'writing'; lessons: { id: number; title: string }[] }
+export type Verdict = 'full' | 'part' | 'none' | 'blank'
+export interface GradeRow { label: string; question: string; yours: string; official: string; verdict: Verdict; points: number; outOf: number; why: string }
+export interface Result { rows: GradeRow[]; unread: string; summary: string; review: number[]; keyed: 'official' | 'written' | 'none' }
+export interface WorkFile { file: string; name: string; type: 'photo' | 'pdf' | 'text' | 'media' | 'other' }
+export interface Work { state: 'draft' | 'in' | 'graded'; html: string; files: WorkFile[]; began: number; minutes: number; sent: number; result: Result | null; points: number | null; outOf: number | null; error: string }
+export interface Paper { intro: string; questions: { text: string; points: number; answer: string; from: string }[] }
+export interface Standing { groups: (Group & { graded: number; total: number; score: number | null })[]; score: number | null }

@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
+import type { Tools } from '../core/work.ts'
 import { V1 } from '../core/db.ts'
 import { useFetch } from '../core/net.ts'
 import { open, videoId } from '../core/open.ts'
 
+const tools: Tools = { pdf: async () => ({ text: '', pages: 1 }), photo: async b => b, words: async () => '' }
 const DAY = 86400000, noon = new Date(2027, 0, 13, 12).getTime()
 let dir = '', core: Core, now = noon
-const start = () => { core = new Core(dir, () => { throw new Error('none') }, () => {}, () => now) }
+const start = () => { core = new Core(dir, () => { throw new Error('none') }, () => {}, tools, () => now) }
 beforeEach(() => { now = noon; dir = mkdtempSync(join(tmpdir(), 'professor-')); start() })
 afterEach(() => { core.close(); rmSync(dir, { recursive: true }) })
 const course = (title = 'Bio') => {

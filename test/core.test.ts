@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Brain } from '../core/claude.ts'
 import { cost } from '../core/claude.ts'
 import { Core } from '../core/core.ts'
+import type { Tools } from '../core/work.ts'
 import { settle } from '../core/finder.ts'
 import { anchors, safeUrl, text, type Page } from '../core/net.ts'
 import { arrange } from '../core/plan.ts'
@@ -52,9 +53,10 @@ test('a syllabus only uses real materials and hides answers', () => {
 })
 test('cost counts tokens, cache and searches', () => { expect(cost({ input_tokens: 1e6, output_tokens: 1e5, cache_read_input_tokens: 1e6, server_tool_use: { web_search_requests: 10 } })).toBeCloseTo(6.3) })
 
+const tools: Tools = { pdf: async () => ({ text: '', pages: 1 }), photo: async b => b, words: async () => '' }
 let dir = '', core: Core, now = new Date(2027, 0, 13, 12).getTime()
 const brain: Brain = { research: async () => { throw new Error('none') }, write: async () => ({ weighed: 'suggested', groups: [{ name: 'HW', percent: 100 }], weeks: [1, 2, 3].map(n => ({ title: 'W' + n, items: [{ kind: 'homework', title: 'H' + n, refs: ['a' + n], keys: [], group: 'HW', minutes: 60 }] })) }) }
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'professor-')); core = new Core(dir, () => brain, () => {}, () => now) })
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'professor-')); core = new Core(dir, () => brain, () => {}, tools, () => now) })
 afterEach(() => { core.close(); rmSync(dir, { recursive: true }) })
 const seed = () => core.db.run(`insert into searches(subject, level, state, found, made) values('X','new','done',?,1)`, JSON.stringify({ subject: 'X', verdict: 'solid', note: '', before: [], nearby: [], options: [{ title: 'Course', school: 'S', sources: [], books: [], missing: [], weeks: 3, outline: '', materials: [1, 2, 3].map(n => ({ id: 'a' + n, kind: 'homework', title: 'H' + n, url: `https://a.edu/${n}`, source: 0, keyed: false })) }] }))
 
@@ -72,7 +74,7 @@ test('a course is due by week, can be shifted, and can be left and rejoined', as
 })
 test('a failed search says why, and an interrupted one is marked', async () => {
   const id = core.db.run(`insert into searches(subject, level, state, made) values('Y','new','running',1)`)
-  core.close(); core = new Core(dir, () => brain, () => {}, () => now)
+  core.close(); core = new Core(dir, () => brain, () => {}, tools, () => now)
   expect(core.api.search(id)).toMatchObject({ state: 'failed', error: expect.stringContaining('closed') })
   core.backup(); core.backup(); expect(readdirSync(join(dir, 'backups'))).toHaveLength(1)
 })

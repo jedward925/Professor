@@ -6,7 +6,8 @@ const PRICE = { in: 4, out: 20, read: 0.2, write: 5, search: 0.01 }
 type Json = Record<string, unknown>
 
 export interface Research { system: string; prompt: string; check: (urls: string[]) => Promise<string>; propose: { description: string; schema: Json }; searches: number; onSearch: (query: string) => void; signal: AbortSignal }
-export interface Write { system: string; prompt: string; schema: Json; onLength: (chars: number) => void; signal: AbortSignal }
+export interface Write { system: string; prompt: string; schema: Json; parts?: Part[]; onLength: (chars: number) => void; signal: AbortSignal }
+export type Part = { kind: 'text'; title: string; text: string } | { kind: 'pdf'; title: string; data: string; text: string } | { kind: 'image'; title: string; data: string; media: 'image/jpeg' | 'image/png' }
 export interface Brain { research(o: Research): Promise<unknown>; write(o: Write): Promise<unknown> }
 
 export function explain(e: unknown): Error {
@@ -26,6 +27,9 @@ export function cost(u: { input_tokens: number; output_tokens: number; cache_rea
 
 const client = (key: string, baseURL?: string) => new Anthropic({ apiKey: key, authToken: null, baseURL: baseURL ?? 'https://api.anthropic.com' })
 export async function testKey(key: string, base?: string) { try { await client(key, base).models.retrieve(MODEL) } catch (e) { throw explain(e) } }
+
+const block = (p: Part): Anthropic.Beta.Messages.BetaContentBlockParam[] => p.kind === 'pdf' ? [{ type: 'document', title: p.title.slice(0, 200), source: { type: 'base64', media_type: 'application/pdf', data: p.data } }]
+  : p.kind === 'image' ? [{ type: 'text', text: p.title }, { type: 'image', source: { type: 'base64', media_type: p.media, data: p.data } }] : p.text ? [{ type: 'text', text: p.title ? `${p.title}\n"""\n${p.text}\n"""` : p.text }] : []
 
 export function claude(key: string, spent: (dollars: number) => void, base?: string): Brain {
   const c = client(key, base)
@@ -68,7 +72,7 @@ export function claude(key: string, spent: (dollars: number) => void, base?: str
     },
     async write(o) {
       try {
-        const m = await turn({ system: o.system, messages: [{ role: 'user', content: o.prompt }], output_config: { effort: 'medium', format: { type: 'json_schema', schema: o.schema } } }, o.signal, s => s.on('text', (_, all) => o.onLength(all.length)))
+        const m = await turn({ system: o.system, messages: [{ role: 'user', content: [...(o.parts ?? []).flatMap(block), { type: 'text', text: o.prompt }] }], output_config: { effort: 'medium', format: { type: 'json_schema', schema: o.schema } } }, o.signal, s => s.on('text', (_, all) => o.onLength(all.length)))
         return JSON.parse(m.content.map(b => b.type === 'text' ? b.text : '').join(''))
       } catch (e) { if (e instanceof SyntaxError) throw new Error('Claude sent an answer that could not be read. Try again.'); throw explain(e) }
     },

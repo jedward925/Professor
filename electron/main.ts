@@ -1,26 +1,50 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, shell } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { claude, testKey } from '../core/claude.ts'
+import { type Fetch, fetchModel, freeSearch, HOST, local, localState, webSearch } from '../core/local.ts'
 import { Core, type Event } from '../core/core.ts'
 import { safeUrl, useFetch } from '../core/net.ts'
+import type { Tools } from '../core/work.ts'
 import { keeper } from './keys.ts'
 import { createPage, type PageEvent } from './page.ts'
 
 const TEST = !app.isPackaged && process.env.PROFESSOR_TEST === '1'
 const ORIGIN = 'professor://app'
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.ttf': 'font/ttf', '.woff': 'font/woff', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.ttf': 'font/ttf', '.woff': 'font/woff', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' }
 if (TEST) app.setPath('userData', process.env.PROFESSOR_DIR!)
 protocol.registerSchemesAsPrivileged([{ scheme: 'professor', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 const visit = (raw: string) => { const url = safeUrl(raw); if (!url) return; if (TEST) console.log('would open', url); else shell.openExternal(url) }
+const run = promisify(execFile)
+const tools: Tools = {
+  pdf: async path => {
+    const at = pathToFileURL(join(__dirname, 'pdf.mjs')).href, lib: typeof import('pdfjs-dist') = await import(at)
+    const task = lib.getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0, cMapUrl: join(__dirname, 'renderer/pdf/cmaps') + sep, cMapPacked: true, standardFontDataUrl: join(__dirname, 'renderer/pdf/standard_fonts') + sep }), doc = await task.promise
+    try {
+      let text = ''
+      for (let p = 1; p <= doc.numPages && text.length < 400_000; p++) text += `[page ${p}]\n` + (await (await doc.getPage(p)).getTextContent()).items.map(i => 'str' in i ? i.str + (i.hasEOL ? '\n' : '') : '').join('') + '\n\n'
+      return { text, pages: doc.numPages }
+    } finally { task.destroy() }
+  },
+  photo: async (bytes, ext) => {
+    if (!/^\.(heic|heif|tiff?|jpe?g|png|webp|gif)$/.test(ext)) throw new Error('That is not a photo.')
+    const dir = mkdtempSync(join(tmpdir(), 'professor-'))
+    try { writeFileSync(join(dir, 'in' + ext), bytes); await run('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', join(dir, 'in' + ext), '--out', join(dir, 'out.jpg')], { timeout: 30000 }); return new Uint8Array(readFileSync(join(dir, 'out.jpg'))) } catch { throw new Error('That photo could not be read. Save it as a JPEG or a PDF and try again.') } finally { rmSync(dir, { recursive: true, force: true }) }
+  },
+  words: async path => (await run('/usr/bin/textutil', ['-convert', 'txt', '-stdout', '-encoding', 'UTF-8', path], { timeout: 30000, maxBuffer: 20_000_000 })).stdout,
+}
 let core: Core, win: BrowserWindow | null = null
 const send = (e: Event | PageEvent) => { if (win && !win.isDestroyed()) win.webContents.send('event', e) }
 
 function serve(request: Request): Response {
   const url = new URL(request.url), root = join(__dirname, 'renderer')
-  const saved = url.pathname.match(/^\/files\/([\da-f]{32}\.pdf)$/)?.[1]
-  const file = saved ? join(core.files, saved) : join(root, normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)))
+  const saved = url.pathname.match(/^\/(files|work)\/([\da-f]{32}\.(?:pdf|jpg))$/)
+  const file = saved ? join(saved[1] === 'files' ? core.files : core.works.dir, saved[2]) : join(root, normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)))
   if (url.host !== 'app' || (!saved && !file.startsWith(root + sep)) || !existsSync(file)) return new Response(null, { status: 404 })
   return new Response(new Uint8Array(readFileSync(file)), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' } })
 }
@@ -85,11 +109,14 @@ else {
   app.on('second-instance', () => { if (win) { win.restore(); win.focus() } else openWindow() })
   app.whenReady().then(() => {
     const keys = keeper(join(app.getPath('userData'), 'claude.key'), TEST), base = TEST ? process.env.PROFESSOR_API : undefined
+    const searchKey = keeper(join(app.getPath('userData'), 'search.key'), TEST), host = TEST ? process.env.PROFESSOR_API! : HOST, call: Fetch = (u, i) => net.fetch(u, i as Parameters<typeof net.fetch>[1])
+    let pull: AbortController | null = null, far = 0
+    const ai = async () => { const use = core.settings().ai, model = use === 'local' ? await localState(call, host) : 'off', key = keys.has(); return { use, key, search: searchKey.has(), model, far: pull ? far : -1, installed: TEST || existsSync('/Applications/Ollama.app'), ready: use === 'local' ? model === 'ready' : key } }
     useFetch(TEST && process.env.PROFESSOR_WEB
       ? async (u, i) => { const r = await fetch(process.env.PROFESSOR_WEB + encodeURIComponent(u), { signal: i.signal }); Object.defineProperty(r, 'url', { value: u }); return r }
       : (u, i) => net.fetch(u, i as Parameters<typeof net.fetch>[1]))
     try {
-      core = new Core(join(app.getPath('userData'), 'Courses'), spent => { const k = keys.read(); if (!k) throw new Error('Connect Claude in Settings first.'); return claude(k, spent, base) }, send)
+      core = new Core(join(app.getPath('userData'), 'Courses'), spent => { if (core.settings().ai === 'local') { const k = searchKey.read(); return local(call, k ? webSearch(call, k) : freeSearch, host) } const k = keys.read(); if (!k) throw new Error('Connect Claude in Settings first.'); return claude(k, spent, base) }, send, tools)
     } catch (e) {
       dialog.showErrorBox('Professor could not open your courses', `${e instanceof Error ? e.message : e}\n\nNothing was changed.`)
       return app.quit()
@@ -98,7 +125,12 @@ else {
     nativeTheme.themeSource = core.settings().theme
     handle('api', () => core.api)
     handle('native', () => ({
-      connected: () => keys.has(),
+      ai, connected: async () => (await ai()).ready,
+      openOllama: async () => { if (TEST) return; if (existsSync('/Applications/Ollama.app')) await run('/usr/bin/open', ['-g', '-a', '/Applications/Ollama.app']); else visit('https://ollama.com/download') },
+      getModel: () => { if (pull) return; const c = pull = new AbortController(); far = 0; const say = (percent: number) => { far = percent; send({ kind: 'model', percent }) }; return fetchModel(call, n => { if (n !== far) say(n) }, c.signal, host).catch(e => { if (!c.signal.aborted) throw e }).finally(() => { pull = null; say(-1) }) },
+      stopModel: () => pull?.abort(),
+      searchKey: (raw: string) => { const k = String(raw).trim(); if (k) searchKey.save(k); else searchKey.drop() },
+      searchPage: () => visit('https://ollama.com/settings/keys'),
       connect: async (raw: string) => { const k = String(raw).trim(); if (!k) throw new Error('Paste your API key first.'); await testKey(k, base); keys.save(k) },
       disconnect: () => keys.drop(),
       keyPage: () => visit('https://platform.claude.com/settings/keys'),
@@ -108,11 +140,12 @@ else {
       atLogin: () => app.isPackaged && app.getLoginItemSettings().openAtLogin,
       setAtLogin: (on: boolean) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on }) },
       tryReminder: () => { if (!TEST && !Notification.isSupported()) throw new Error('This Mac does not allow notifications from Professor.'); return remind(core.nudge() ?? { title: 'Reminders are working', body: 'Nothing is due right now.' }) },
+      openWork: (file: string) => { if (/^[\da-f]{32}\.\w{1,5}$/.test(file) && existsSync(join(core.works.dir, file)) && !TEST) shell.showItemInFolder(join(core.works.dir, file)) },
       folder: () => { if (!TEST) shell.openPath(core.dir) },
     }))
     menu()
     if (!(app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin)) openWindow()
-    const check = () => { try { const n = core.reminder(); if (n) remind(n).catch(e => console.error('reminder', e)) } catch (e) { console.error('reminder', e) } }
+    const check = () => { try { const n = core.timeUp() ?? core.reminder(); if (n) remind(n).catch(e => console.error('reminder', e)) } catch (e) { console.error('reminder', e) } }
     setTimeout(check, 8000)
     setInterval(check, 30000)
     const backup = () => { try { core.backup() } catch (e) { console.error('backup', e) } }

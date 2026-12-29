@@ -2,15 +2,15 @@
 
 A Mac app for learning any subject the way a school teaches it. You type what you want to learn, and Professor finds real courses, textbooks, homework and exams that are already online, then arranges them into a week-by-week syllabus.
 
-This is an early version. Finding courses, building a syllabus, studying, notes, flashcards and reminders work. Turning in work and grading are not built yet.
+This is an early version. It covers the whole path from finding a course to confirming a grade, and it has been tested far more with made-up courses than with a full term of real study.
 
 ## What it does
 
-- **Find a course.** Type any subject, from linear algebra to bread baking. Claude searches for university courses, open textbooks and lecture series, and Professor opens each page itself and counts what is there: videos, readings, homework sets and exams. Pages that do not exist are dropped.
+- **Find a course.** Type any subject, from linear algebra to bread baking. An AI model searches for university courses, open textbooks and lecture series, and Professor opens each page itself and counts what is there: videos, readings, homework sets and exams. Pages that do not exist are dropped.
 - **Says what is missing.** Each option lists its gaps, such as a course with no exams or no published answers, and what you should already know before you start.
-- **Builds a syllabus.** Choose a first day, your hours a week and a length. Scheduled items link to the real pages they come from. When a course publishes how it is graded, those weights are used. When it does not, Claude suggests weights and the app says so.
-- **Real material first.** When nothing real exists for a needed assignment, the syllabus marks the gap, and each course shows what share of it is real. This version does not write the missing assignments.
-- **Answers stay shut.** The official answers appear once you mark the work as done.
+- **Builds a syllabus.** Choose a first day, your hours a week and a length. Scheduled items link to the real pages they come from. When a course publishes how it is graded, those weights are used. When it does not, the AI suggests weights and the app says so.
+- **Real material first.** When nothing real exists for a needed assignment, the syllabus marks the gap, and each course shows what share of it is real. Only for those gaps can the app write an assignment, and it is always labeled as written by AI.
+- **Answers stay shut.** The official answers appear once you turn the work in or mark it as done.
 - **Today.** What is due this week and what you still have to catch up on, across all your courses. Nothing is marked down for being late, and you can shift a whole schedule forward.
 
 ## Studying
@@ -21,13 +21,27 @@ This is an early version. Finding courses, building a syllabus, studying, notes,
 - **Flashcards.** You write the cards, as a question and answer or as a sentence with blanks. Professor brings each one back shortly before you are likely to forget it, using the [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) schedule. It does not write cards for you.
 - **Reminders.** One notification a day, at the time you choose, when something is due or a card needs review. Professor has to be running, and it can start when you log in.
 
+## Turning in work
+
+- **Type it or photograph it.** Answer in the app, or work on paper and add photos, including the ones an iPhone takes. PDFs, documents, code and recordings can be added too.
+- **Graded against the official answers.** Professor compares your work with the professor's own answer key and suggests a grade, question by question, with your answer beside the official one. When no key was published, it says so.
+- **You decide the grade.** Nothing counts until you confirm it, and you can change any score. Without an AI, you compare the work yourself and enter a score.
+- **Learn from mistakes.** Turn a missed question into a flashcard, or follow a link back to the lesson that covers it. You can do any assignment again.
+- **Timed exams.** The exam stays shut until you start the clock, and notes and cards close while you take it. Going over time is never marked down.
+- **A grade for the course.** Confirmed grades add up using the course's weights. There is no GPA and no transcript.
+
+Suggested grades can be wrong, most often with messy handwriting. Recordings are kept with your work but cannot be graded by the AI.
+
 ## Where the material comes from
 
 Professor links to material and does not host it. It knows the layout of MIT OpenCourseWare, OpenStax and YouTube playlists, and reads other sites as ordinary web pages. Each source keeps its own license and terms. Counts come from reading the pages, so a site with an unusual layout can be counted wrong.
 
-## What it costs
+## Which AI it uses
 
-Professor uses Claude Opus 5.6 through your own API key from the [Claude Platform](https://platform.claude.com), which bills your account. This is separate from a Claude subscription. In testing, finding courses for a subject was estimated at $0.34 to $0.60, and building a syllabus at about $0.30. Settings shows an estimate of what you have spent. Web search has to be turned on in your Claude Platform account.
+You choose in Settings.
+
+- **Claude Opus 5.6**, through your own API key from the [Claude Platform](https://platform.claude.com), which bills your account. This is separate from a Claude subscription. In testing, finding courses for a subject was estimated at $0.34 to $0.60, and building a syllabus at about $0.30. Settings shows an estimate of what you have spent. Web search has to be turned on in your Claude Platform account.
+- **Inkling 2 Mini**, a free model that runs on your Mac through [Ollama](https://ollama.com). It needs no key or account, a 19 GB download, and works best with 32 GB of memory. This option is new and has been tested much less than Claude. By default it searches MIT OpenCourseWare, Open Yale Courses, OpenStax, the Open Textbook Library, Wikiversity and Wikibooks, which cover most school subjects and few hobbies or trades. With a key from an Ollama account it can search the whole web.
 
 ## Install
 
@@ -40,16 +54,16 @@ npm install
 npm run package
 ```
 
-Then move `release/mac-arm64/Professor.app` to your Applications folder, open it, and paste your API key in Settings.
+Then move `release/mac-arm64/Professor.app` to your Applications folder, open it, and choose an AI in Settings.
 
 ## Your data
 
-Your courses are stored on your Mac. A backup is saved every day and the last 30 are kept. When you look for a course, the subject and your level go to Claude, the subject goes to the MIT course catalog, and Professor opens the course pages it finds. When you build a syllabus, the list of materials, your level and your hours a week go to Claude. PDFs you open are saved on your Mac so they open faster next time. Lectures and web pages load from their own sites, which can see your visit as in any browser. Notes, highlights and cards never leave your Mac. Your API key is encrypted by macOS.
+Your courses are stored on your Mac. A backup is saved every day and the last 30 are kept. When you look for a course, the subject goes to the MIT course catalog, and Professor opens the course pages it finds. With Claude, the subject, your level, the list of materials, your hours a week, and any work you ask it to grade go to Anthropic. With the free model all of that stays on your Mac, and only its searches go out, to the free catalogs or to Ollama if you added a search key. PDFs you open are saved on your Mac so they open faster next time. Lectures and web pages load from their own sites, which can see your visit as in any browser. Notes, highlights and cards never leave your Mac. Keys are encrypted by macOS.
 
 ## Development
 
 ```sh
 npm start        # build and open
 npm test         # unit tests
-npm run build && npm run e2e   # walk through the app in a hidden window, with a stand-in for Claude
+npm run build && npm run e2e   # walk through the app in a hidden window, with a stand-in for the AI
 ```

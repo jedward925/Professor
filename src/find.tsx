@@ -19,7 +19,7 @@ export function FindPage() {
         <input id="subject" autoFocus maxLength={200} placeholder="Any subject" value={subject} onChange={e => setSubject(e.target.value)} />
         <div className="row wrap"><Seg label="Your level" value={level} onChange={setLevel} options={LEVELS} /><button className="primary" disabled={!subject.trim() || !on}>Find courses</button></div>
       </form>
-      {on === false && <div className="notice"><p>Professor uses Claude to search for courses, and needs your API key first.</p><button onClick={() => go('settings')}>Open Settings</button></div>}
+      {on === false && <div className="notice"><p>Choose which AI looks for courses first: Claude with an API key, or a free model on this Mac.</p><button onClick={() => go('settings')}>Open Settings</button></div>}
       {!!past?.length && <section><h2>Past searches</h2><div className="list">{past.map(s => (
         <div className="line" key={s.id}><button onClick={() => go('search/' + s.id)}><b>{s.subject}</b><small>{s.state === 'running' ? 'Searching now' : s.state === 'failed' ? s.error : s.options ? plural(s.options, 'course') : 'No course found'}</small></button>
           <button className="icon" aria-label={`Remove ${s.subject}`} onClick={() => attempt(async () => { await api.forget(s.id); again() })}><Trash2 size={16} /></button></div>))}</div></section>}
@@ -29,14 +29,14 @@ export function FindPage() {
 
 export function SearchPage({ id }: { id: number }) {
   const [s, again, error] = useData(() => api.search(id), [id])
-  const [take, setTake] = useState<number | null>(null)
+  const [take, setTake] = useState<number | null>(null), [settings] = useData(() => api.settings(), []), slow = settings?.ai === 'local'
   useEvent(e => { if (e.kind === 'search' && e.id === id) again() })
   if (error) return <Page title="Search"><p className="quiet">{error}</p><p><button onClick={() => go('find')}>Find a course</button></p></Page>
   if (!s) return null
   const retry = (subject: string) => attempt(async () => { go('search/' + await api.find(subject, s.level)) })
   if (s.state === 'running') return (
     <Page title={s.subject}>
-      <p className="quiet">This usually takes a minute or two. You can leave this page.</p>
+      <p className="quiet">{slow ? 'The free model takes several minutes.' : 'This usually takes a minute or two.'} You can leave this page.</p>
       <ol className="stages" aria-live="polite">{s.stages.slice(-9).map((x, i, l) => <li key={s.stages.length - l.length + i} className={i === l.length - 1 ? 'now' : ''}>{i === l.length - 1 ? <Loader2 size={15} className="spin" /> : <Check size={15} />}<span>{x}</span></li>)}</ol>
       <p><button onClick={() => api.stopFind(id)}>Stop</button></p>
     </Page>)
