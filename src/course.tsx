@@ -1,0 +1,91 @@
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, KeyRound } from 'lucide-react'
+import type { Course, Item, Material } from '../core/types.ts'
+import { api, attempt, go, toast, useData, useEvent } from './api.ts'
+import { date, Dialog, isoOf, KindIcon, kindName, nextMonday, Out, Page, plural, time } from './ui.tsx'
+
+export function CoursesPage() {
+  const [list, again] = useData(() => api.courses(), [])
+  useEvent(e => { if (e.kind === 'courses') again() })
+  if (!list) return null
+  return (
+    <Page title="Courses" side={<button className="primary" onClick={() => go('find')}>Find a course</button>}>
+      {list.length ? <div className="list">{list.map(c => (
+        <div className="line" key={c.id}><button onClick={() => go('course/' + c.id)}><b>{c.title}</b><small>{c.school}</small></button>
+          <span className="far"><progress value={c.done} max={c.total} aria-label={`${c.done} of ${c.total} done`} /><small>{c.week ? `Week ${c.week} of ${c.weeks}` : 'Not started'}</small></span></div>))}</div>
+        : <p className="lead">You are not taking any courses yet.</p>}
+    </Page>
+  )
+}
+
+export function CoursePage({ id }: { id: number }) {
+  const [c, again, error] = useData(() => api.course(id), [id])
+  const [move, setMove] = useState(false), [drop, setDrop] = useState(false)
+  if (error) return <Page title="Course"><p className="quiet">{error}</p></Page>
+  if (!c) return null
+  const today = isoOf(new Date()), items = c.weeks.flatMap(w => w.items), done = items.filter(i => i.done).length
+  const now = c.weeks.find(w => w.items.some(i => !i.done))?.n ?? 0
+  const quit = () => attempt(async () => { await api.drop(id, true); go('courses'); toast(`Left ${c.title}`, { label: 'Undo', run: () => attempt(async () => { await api.drop(id, false); go('course/' + id) }) }) })
+  return (
+    <Page title={c.title} side={<div className="row">{done < items.length && <button onClick={() => setMove(true)}>Shift my schedule</button>}<button onClick={() => setDrop(true)}>Leave course</button></div>}>
+      <p className="quiet">{[c.info.option.school, c.info.option.teacher, c.info.option.year].filter(Boolean).join(', ')}</p>
+      <div className="facts">
+        <div><b>{done} of {items.length}</b><span>done</span><progress value={done} max={items.length} aria-label="Progress" /></div>
+        <div><b>{plural(c.weeks.length, 'week')}</b><span>{date(c.weeks[0].starts)} to {date(c.weeks.at(-1)!.items[0].due)}, {c.hours} hours a week</span></div>
+        <div><b>{c.share.percent}% real material</b><span>{c.share.made ? `${plural(c.share.made, 'assignment')} for Professor to write` : 'Nothing written by AI'}</span></div>
+      </div>
+      {c.note && <p>{c.note}</p>}
+      {!!c.groups.length && <section><h2>How your grade is made up</h2><table><tbody>{c.groups.map(g => <tr key={g.name}><th scope="row">{g.name}</th><td><progress value={g.percent} max={100} aria-label={g.name} />{g.percent}%</td></tr>)}</tbody></table><small className="quiet">{c.weighed === 'published' ? 'Based on the weights the course published.' : 'The course did not publish weights, so Claude suggested these.'}</small></section>}
+      <section className="weeks"><h2>Schedule</h2>{c.weeks.map(w => <WeekView key={w.n} c={c} w={w} open={w.n === now} late={w.items.some(i => !i.done && i.due < today)} again={again} />)}</section>
+      <Sources c={c} />
+      {move && <Move c={c} onClose={() => setMove(false)} again={again} />}
+      {drop && <Dialog title="Leave this course?" onClose={() => setDrop(false)} footer={<><button onClick={() => setDrop(false)}>Cancel</button><button className="danger" onClick={quit}>Leave course</button></>}><p>{c.title} and your progress in it will be taken off your list.</p></Dialog>}
+    </Page>
+  )
+}
+
+function WeekView({ c, w, open, late, again }: { c: Course; w: Course['weeks'][number]; open: boolean; late: boolean; again: () => void }) {
+  const left = w.items.filter(i => !i.done).length, ref = useRef<HTMLDetailsElement>(null)
+  useEffect(() => { if (open && ref.current) ref.current.open = true }, [open])
+  return (
+    <details ref={ref}>
+      <summary><ChevronRight size={17} /><span className="n">Week {w.n}</span><b>{w.title}</b><small>{left ? `${late ? 'Was due' : 'Due'} ${date(w.items[0].due)}` : 'Done'}</small></summary>
+      {w.aim && <p className="quiet">{w.aim}</p>}
+      <ul className="items">{w.items.map(i => <Row key={i.id} item={i} mats={i.refs.map(r => c.materials[r]).filter(Boolean)} keys={i.keys.map(r => c.materials[r]).filter(Boolean)} again={again} />)}</ul>
+    </details>
+  )
+}
+
+export function Row({ item: i, mats, keys = [], course, again }: { item: Item; mats: Pick<Material, 'title' | 'url'>[]; keys?: Material[]; course?: string; again: () => void }) {
+  const check = (on: boolean) => attempt(async () => { await api.check(i.id, on); again() })
+  const inside = keys.some(k => mats.some(m => m.url === k.url)), apart = keys.filter(k => !mats.some(m => m.url === k.url))
+  return (
+    <li className={i.done ? 'done' : ''}>
+      <input type="checkbox" checked={!!i.done} aria-label={`${i.title} is done`} onChange={e => check(e.target.checked)} />
+      <KindIcon kind={i.kind} />
+      <div>
+        <span className="t">{mats.length === 1 ? <Out url={mats[0].url}>{i.title}</Out> : i.title}</span>
+        <small>{[kindName(i.kind), time(i.minutes), i.group.toLowerCase().startsWith(kindName(i.kind).toLowerCase()) ? '' : i.group, course].filter(Boolean).join(', ')}</small>
+        {mats.length > 1 && <ul className="parts">{mats.map(m => <li key={m.url}><Out url={m.url}>{m.title}</Out></li>)}</ul>}
+        {i.made && <small className="made">No real one exists. Professor will write it once grading is added.</small>}
+        {!!apart.length && (i.done ? <small className="key"><KeyRound size={13} />{apart.map((k, n) => <Out key={k.id} url={k.url}>{apart.length > 1 ? `Official answers ${n + 1}` : 'Official answers'}</Out>)}</small> : <small className="key"><KeyRound size={13} />Official answers open when you finish</small>)}
+        {inside && !i.done && <small className="key"><KeyRound size={13} />The answers are in the same file, so stop before you reach them</small>}
+      </div>
+    </li>
+  )
+}
+
+function Move({ c, onClose, again }: { c: Course; onClose: () => void; again: () => void }) {
+  const first = c.weeks.find(w => w.items.some(i => !i.done))!, [to, setTo] = useState(nextMonday)
+  return (
+    <Dialog title="Shift my schedule" onClose={onClose} footer={<><button onClick={onClose}>Cancel</button><button className="primary" disabled={!to} onClick={() => attempt(async () => { await api.move(c.id, to); onClose(); again(); toast('Schedule shifted') })}>Shift</button></>}>
+      <p>Week {first.n}, {first.title}, is the first week you have not finished. Every week from there on moves with it.</p>
+      <label className="field">Start week {first.n} on<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+    </Dialog>
+  )
+}
+
+function Sources({ c }: { c: Course }) {
+  const o = c.info.option
+  return <section><h2>Sources</h2><ul className="sources">{o.sources.map(x => <li key={x.url}><Out url={x.url}>{x.title}</Out><small>{[x.publisher, x.use].filter(Boolean).join('. ')}</small></li>)}{o.books.map(b => <li key={b.title}>{b.url ? <Out url={b.url}>{b.title}</Out> : b.title}<small>{[b.author, b.cost === 'free' ? 'Free book' : 'Book to buy or borrow'].filter(Boolean).join('. ')}</small></li>)}</ul></section>
+}

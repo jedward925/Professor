@@ -1,0 +1,76 @@
+import Anthropic from '@anthropic-ai/sdk'
+import type { BetaMessageStream } from '@anthropic-ai/sdk/lib/BetaMessageStream'
+
+export const MODEL = 'claude-opus-5-6'
+const PRICE = { in: 4, out: 20, read: 0.2, write: 5, search: 0.01 }
+type Json = Record<string, unknown>
+
+export interface Research { system: string; prompt: string; check: (urls: string[]) => Promise<string>; propose: { description: string; schema: Json }; searches: number; onSearch: (query: string) => void; signal: AbortSignal }
+export interface Write { system: string; prompt: string; schema: Json; onLength: (chars: number) => void; signal: AbortSignal }
+export interface Brain { research(o: Research): Promise<unknown>; write(o: Write): Promise<unknown> }
+
+export function explain(e: unknown): Error {
+  if (e instanceof Anthropic.APIUserAbortError || (e as Error)?.name === 'AbortError') return new Error('Stopped.')
+  if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return new Error('Claude refused your API key. Check it in Settings.')
+  if (e instanceof Anthropic.RateLimitError) return new Error('Your Claude account has reached its usage limit. Try again in a few minutes.')
+  if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) return new Error('Your Claude account is out of credit. Add some on the Claude Platform website, then try again.')
+  if (e instanceof Anthropic.BadRequestError && /web search is not enabled/i.test(e.message)) return new Error('Web search is turned off in your Claude account. Turn it on in the Claude Platform settings, under Capabilities.')
+  if (e instanceof Anthropic.APIConnectionError) return new Error('Could not reach Claude. Check your internet connection.')
+  if (e instanceof Anthropic.APIError) return new Error(e.status === 529 || (e.status ?? 0) >= 500 ? 'Claude is busy right now. Try again in a few minutes.' : `Claude returned an error: ${e.message.slice(0, 200)}`)
+  return e instanceof Error ? e : new Error(String(e))
+}
+
+export function cost(u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; server_tool_use?: { web_search_requests?: number } | null }): number {
+  return (u.input_tokens * PRICE.in + u.output_tokens * PRICE.out + (u.cache_read_input_tokens ?? 0) * PRICE.read + (u.cache_creation_input_tokens ?? 0) * PRICE.write) / 1e6 + (u.server_tool_use?.web_search_requests ?? 0) * PRICE.search
+}
+
+const client = (key: string, baseURL?: string) => new Anthropic({ apiKey: key, authToken: null, baseURL: baseURL ?? 'https://api.anthropic.com' })
+export async function testKey(key: string, base?: string) { try { await client(key, base).models.retrieve(MODEL) } catch (e) { throw explain(e) } }
+
+export function claude(key: string, spent: (dollars: number) => void, base?: string): Brain {
+  const c = client(key, base)
+  const turn = async (p: Omit<Anthropic.Beta.Messages.MessageCreateParamsStreaming, 'model' | 'max_tokens' | 'stream'>, signal: AbortSignal, seen?: (s: BetaMessageStream) => void) => {
+    const s = c.beta.messages.stream({ ...p, model: MODEL, max_tokens: 64000, cache_control: { type: 'ephemeral' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
+    seen?.(s)
+    const m = await s.finalMessage()
+    spent(cost(m.usage))
+    if (m.stop_reason === 'refusal') throw new Error('Claude declined to help with this subject.')
+    if (m.stop_reason === 'max_tokens') throw new Error('The answer was cut off. Try again.')
+    if ((m.stop_reason as string) === 'schema_enforcement_failed') throw new Error('Claude sent an answer that could not be read. Try again.')
+    return m
+  }
+  return {
+    async research(o) {
+      const tools: Anthropic.Beta.Messages.BetaToolUnion[] = [
+        { type: 'web_search_20260318', name: 'web_search', max_uses: o.searches, allowed_callers: ['direct'] },
+        { name: 'check_pages', description: 'Open up to 8 web pages and list the lectures, readings, homework, answer keys and exams actually found on each. Give the main page of a course, a textbook, or a YouTube playlist.', strict: true, input_schema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'], additionalProperties: false } },
+        { name: 'propose', description: o.propose.description, strict: true, input_schema: o.propose.schema as Anthropic.Beta.Messages.BetaTool.InputSchema },
+      ]
+      const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [{ role: 'user', content: o.prompt }]
+      let nudged = 0
+      try {
+        for (let i = 0; i < 24; i++) {
+          const m = await turn({ system: o.system, messages, tools, output_config: { effort: 'medium' } }, o.signal, s => s.on('contentBlock', b => { if (b.type === 'server_tool_use' && b.name === 'web_search') o.onSearch(String((b.input as { query?: string }).query ?? '')) }))
+          messages.push({ role: 'assistant', content: m.content })
+          if (m.stop_reason === 'pause_turn') continue
+          const calls = m.content.filter(b => b.type === 'tool_use')
+          if (m.stop_reason !== 'tool_use' || !calls.length) {
+            if (nudged++) break
+            messages.push({ role: 'user', content: 'Call propose now with the best result you have.' })
+            continue
+          }
+          const end = calls.find(b => b.name === 'propose')
+          if (end) return end.input
+          messages.push({ role: 'user', content: await Promise.all(calls.map(async b => ({ type: 'tool_result' as const, tool_use_id: b.id, content: await o.check(((b.input as { urls?: unknown }).urls as string[] ?? []).filter(u => typeof u === 'string').slice(0, 8)) }))) })
+        }
+      } catch (e) { throw explain(e) }
+      throw new Error('Claude did not finish the search. Try again.')
+    },
+    async write(o) {
+      try {
+        const m = await turn({ system: o.system, messages: [{ role: 'user', content: o.prompt }], output_config: { effort: 'medium', format: { type: 'json_schema', schema: o.schema } } }, o.signal, s => s.on('text', (_, all) => o.onLength(all.length)))
+        return JSON.parse(m.content.map(b => b.type === 'text' ? b.text : '').join(''))
+      } catch (e) { if (e instanceof SyntaxError) throw new Error('Claude sent an answer that could not be read. Try again.'); throw explain(e) }
+    },
+  }
+}

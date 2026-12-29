@@ -1,0 +1,95 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
+import { extname, join, normalize, sep } from 'node:path'
+import { claude, testKey } from '../core/claude.ts'
+import { Core, type Event } from '../core/core.ts'
+import { safeUrl, useFetch } from '../core/net.ts'
+import { keeper } from './keys.ts'
+
+const TEST = !app.isPackaged && process.env.PROFESSOR_TEST === '1'
+const ORIGIN = 'professor://app'
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
+if (TEST) app.setPath('userData', process.env.PROFESSOR_DIR!)
+protocol.registerSchemesAsPrivileged([{ scheme: 'professor', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+const visit = (raw: string) => { const url = safeUrl(raw); if (!url) return; if (TEST) console.log('would open', url); else shell.openExternal(url) }
+let core: Core, win: BrowserWindow | null = null
+const send = (e: Event) => { if (win && !win.isDestroyed()) win.webContents.send('event', e) }
+
+function serve(request: Request): Response {
+  const url = new URL(request.url), root = join(__dirname, 'renderer')
+  const file = join(root, normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)))
+  if (url.host !== 'app' || !file.startsWith(root + sep) || !existsSync(file)) return new Response(null, { status: 404 })
+  return new Response(new Uint8Array(readFileSync(file)), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' } })
+}
+
+function openWindow() {
+  const w = win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 820, minHeight: 600, show: false, title: 'Professor', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#151213' : '#ffffff',
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !TEST },
+  })
+  w.webContents.setWindowOpenHandler(({ url }) => { visit(url); return { action: 'deny' } })
+  w.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); visit(url) } })
+  w.webContents.session.setPermissionRequestHandler((_, __, ok) => ok(false))
+  w.webContents.on('context-menu', (_, p) => { if (p.isEditable) Menu.buildFromTemplate([{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }]).popup({ window: w }); else if (p.selectionText) Menu.buildFromTemplate([{ role: 'copy' }]).popup({ window: w }) })
+  w.once('ready-to-show', () => { if (!TEST) w.show() })
+  w.on('closed', () => { win = null })
+  w.loadURL(ORIGIN + '/')
+}
+
+function handle(channel: string, table: () => Record<string, (...a: any[]) => unknown>) {
+  ipcMain.handle(channel, async (e, method: string, args: unknown[]) => {
+    try {
+      if (!e.senderFrame?.url.startsWith(ORIGIN + '/') || !Object.hasOwn(table(), method)) throw new Error('That action is not available.')
+      return { value: await table()[method](...args) }
+    } catch (err) { console.error(method, err); return { error: err instanceof Error ? err.message : String(err) } }
+  })
+}
+
+function menu() {
+  const go = (cmd: string) => () => { win?.webContents.send('menu', cmd) }
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Professor', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: go('settings') }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'File', submenu: [{ label: 'Find a course', accelerator: 'Cmd+N', click: go('find') }, { type: 'separator' }, { role: 'close' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
+    { role: 'windowMenu' },
+  ]))
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => { if (win) { win.restore(); win.focus() } else openWindow() })
+  app.whenReady().then(() => {
+    const keys = keeper(join(app.getPath('userData'), 'claude.key'), TEST), base = TEST ? process.env.PROFESSOR_API : undefined
+    useFetch(TEST && process.env.PROFESSOR_WEB
+      ? async (u, i) => { const r = await fetch(process.env.PROFESSOR_WEB + encodeURIComponent(u), { signal: i.signal }); Object.defineProperty(r, 'url', { value: u }); return r }
+      : (u, i) => net.fetch(u, i as Parameters<typeof net.fetch>[1]))
+    try {
+      core = new Core(join(app.getPath('userData'), 'Courses'), spent => { const k = keys.read(); if (!k) throw new Error('Connect Claude in Settings first.'); return claude(k, spent, base) }, send)
+    } catch (e) {
+      dialog.showErrorBox('Professor could not open your courses', `${e instanceof Error ? e.message : e}\n\nNothing was changed.`)
+      return app.quit()
+    }
+    protocol.handle('professor', serve)
+    nativeTheme.themeSource = core.settings().theme
+    handle('api', () => core.api)
+    handle('native', () => ({
+      connected: () => keys.has(),
+      connect: async (raw: string) => { const k = String(raw).trim(); if (!k) throw new Error('Paste your API key first.'); await testKey(k, base); keys.save(k) },
+      disconnect: () => keys.drop(),
+      keyPage: () => visit('https://platform.claude.com/settings/keys'),
+      theme: (t: 'system' | 'light' | 'dark') => { nativeTheme.themeSource = t },
+      folder: () => { if (!TEST) shell.openPath(core.dir) },
+    }))
+    menu()
+    openWindow()
+    const backup = () => { try { core.backup() } catch (e) { console.error('backup', e) } }
+    setTimeout(backup, 5000)
+    setInterval(backup, 3600000)
+  })
+  app.on('activate', () => { if (!win && core) openWindow() })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin' || TEST) app.quit() })
+  app.on('will-quit', () => { try { core?.close() } catch (e) { console.error(e) } })
+}

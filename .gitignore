@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+shots/
+.DS_Store
+*.db
+*.db-*
+*.anki2*
+*.apkg
+*.colpkg
+*.pdf
+.env*
+personal/
+backups/
+media/

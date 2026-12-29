@@ -1,0 +1,73 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { CalendarDays, GraduationCap, Search, Settings as Gear } from 'lucide-react'
+import type { Settings } from '../core/core.ts'
+import { api, attempt, go, native, setToaster, toast, useData, useEvent, useRoute } from './api.ts'
+import { FindPage, SearchPage } from './find.tsx'
+import { CoursePage, CoursesPage, Row } from './course.tsx'
+import { date, Page, Seg } from './ui.tsx'
+import './style.css'
+
+const NAV = [['today', 'Today', CalendarDays], ['courses', 'Courses', GraduationCap], ['find', 'Find a course', Search]] as const
+
+function App() {
+  const [page, arg] = useRoute()
+  const [note, setNote] = useState<{ m: string; act?: { label: string; run: () => void }; bad?: boolean } | null>(null), timer = useRef(0)
+  useEffect(() => {
+    setToaster((m, act, bad) => { clearTimeout(timer.current); setNote({ m, act, bad }); timer.current = window.setTimeout(() => setNote(null), bad ? 9000 : 5000) })
+    window.bridge.onMenu(c => { if (!document.querySelector('dialog[open]')) go(c) })
+  }, [])
+  useEvent(e => { if (e.kind === 'search' && !location.hash.endsWith('search/' + e.id)) attempt(async () => { const s = await api.search(e.id); if (s.state === 'done') toast(`Finished searching for ${s.subject}`, { label: 'Open', run: () => go('search/' + e.id) }) }) })
+  const here = page === 'course' ? 'courses' : page === 'search' ? 'find' : page
+  return (
+    <>
+      <aside className="rail"><div className="brand">Professor</div>
+        <nav aria-label="Main">{NAV.map(([id, n, I]) => <button key={id} aria-current={here === id ? 'page' : undefined} onClick={() => go(id)}><I size={18} strokeWidth={1.75} />{n}</button>)}</nav>
+        <button className="bottom" aria-current={here === 'settings' ? 'page' : undefined} onClick={() => go('settings')}><Gear size={18} strokeWidth={1.75} />Settings</button></aside>
+      <main key={page + (arg ?? '')}>{page === 'find' ? <FindPage /> : page === 'search' ? <SearchPage id={+arg} /> : page === 'courses' ? <CoursesPage /> : page === 'course' ? <CoursePage id={+arg} /> : page === 'settings' ? <SettingsPage /> : <TodayPage />}</main>
+      <div className="toasts" role="status" popover="manual" ref={el => { if (el && note) { try { el.hidePopover() } catch {} el.showPopover() } }}>{note && <div className={note.bad ? 'bad' : ''}>{note.m}{note.act && <button onClick={() => { const a = note.act!; setNote(null); a.run() }}>{note.act.label}</button>}</div>}</div>
+    </>
+  )
+}
+
+function TodayPage() {
+  const [t, again] = useData(() => api.today(), [])
+  const [courses] = useData(() => api.courses(), [])
+  if (!t || !courses) return null
+  const many = courses.length > 1, rows = (l: typeof t.week) => <ul className="items">{l.map(d => <Row key={d.item.id} item={d.item} mats={d.links} course={many ? d.course : undefined} again={again} />)}</ul>
+  return (
+    <Page title={new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}>
+      {!courses.length && <div className="start"><p className="lead">Pick any subject and Professor will find real courses on it, with their lectures, readings, homework and exams.</p><button className="primary" onClick={() => go('find')}>Find a course</button></div>}
+      {!!t.late.length && <section><h2>To catch up on</h2>{rows(t.late)}</section>}
+      {!!t.week.length && <section><h2>This week</h2>{rows(t.week)}</section>}
+      {!!courses.length && !t.late.length && !t.week.length && !t.ahead.length && <p className="lead">Everything for this week is done.</p>}
+      {t.ahead.map(a => <p key={a.id}><button className="link" onClick={() => go('course/' + a.id)}>{a.title}</button> starts {date(a.starts, true)}.</p>)}
+    </Page>
+  )
+}
+
+const money = (d: number) => d > 0 && d < 0.01 ? 'under $0.01' : `$${d.toFixed(2)}`
+function SettingsPage() {
+  const [on, again] = useData(() => native.connected(), [])
+  const [s, reload] = useData(() => api.settings(), [])
+  const [spent] = useData(() => api.spent(), [])
+  const [key, setKey] = useState(''), [busy, setBusy] = useState(false)
+  const set = (p: Partial<Settings>) => attempt(async () => { await api.setSettings(p); if (p.theme) await native.theme(p.theme); reload() })
+  const connect = async () => { setBusy(true); await attempt(async () => { await native.connect(key); setKey(''); again(); toast('Claude is connected') }); setBusy(false) }
+  if (on === undefined || !s) return null
+  return (
+    <Page title="Settings">
+      <section><h2>Claude</h2>
+        {on ? <div className="row"><p>Connected.</p><button onClick={() => attempt(async () => { await native.disconnect(); again() })}>Disconnect</button></div> : <>
+          <p>Professor uses Claude Opus 5.6 to find courses and build your syllabus. You need an API key from the Claude Platform, which bills your account for what you use. This is separate from a Claude subscription.</p>
+          <form className="row" onSubmit={e => { e.preventDefault(); if (key.trim() && !busy) connect() }}><input type="password" className="grow" aria-label="API key" placeholder="Paste your API key" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} /><button className="primary" disabled={!key.trim() || busy}>{busy ? 'Checking' : 'Connect'}</button></form>
+          <p><button className="link" onClick={() => native.keyPage()}>Get an API key</button></p></>}
+        {spent && <p className="quiet">Estimated cost so far: {money(spent.month)} this month, {money(spent.total)} in total.</p>}
+      </section>
+      <section><h2>Appearance</h2><Seg label="Appearance" value={s.theme} onChange={theme => set({ theme })} options={[['system', 'Match my Mac'], ['light', 'Light'], ['dark', 'Dark']]} /></section>
+      <section><h2>Your data</h2><p>Your courses are stored on this Mac and backed up every day. When you look for a course, the subject goes to Claude and to the MIT catalog, and Professor opens the course pages it finds. Your key is encrypted by your Mac.</p><button onClick={() => native.folder()}>Show the folder</button></section>
+    </Page>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
