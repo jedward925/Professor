@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { GraduationCap, Play } from 'lucide-react'
 import type { Due } from '../core/core.ts'
 import type { CourseCard } from '../core/types.ts'
 import { api, attempt, go, toast, useData, useEvent } from './api.ts'
@@ -41,15 +42,18 @@ export function Dashboard() {
   const [t, againT] = useData(() => api.today(), []), [courses, againC] = useData(() => api.courses(), []), [n, recount] = useData(() => api.counts(), []), [open, reopen] = useData(() => api.waiting(), []), [grades, regrade] = useData(() => api.recent(), []), [books, rebook] = useData(() => api.books(), []), [add, setAdd] = useState(false)
   const again = () => { againT(); againC() }
   useEvent(e => { if (e.kind === 'work') { reopen(); regrade(); again() } else if (e.kind === 'books') rebook(); else if (e.kind === 'courses') again(); else if (e.kind === 'cards') recount() })
-  if (!t || !courses || !n || !open || !grades || !books) return null
+  const [last] = useData(() => api.resume(), [])
+  if (!t || !courses || !n || !open || !grades || !books || last === undefined) return null
+  const taking = courses.filter(c => !c.finished), finished = courses.filter(c => c.finished), shown = [...books].sort((a, b) => +(b.state === 'reading') - +(a.state === 'reading'))
   const due = n.fresh + n.learning + n.review, calm = !due && !open.length && !t.late.length && !t.week.length
   return (
     <div className={courses.length ? 'dash' : 'dash alone'}>
       <Page title="Dashboard" side={<div className="row"><span className="quiet">{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>}>
-        {courses.length ? <div className="tiles">{courses.map(c => <Tile key={c.id} c={c} />)}</div>
+        {last && <button className="resume" style={hue(last.courseId)} onClick={() => go(`study/${last.itemId}/${last.part}`)}><Play size={18} fill="currentColor" /><span><b>{last.fresh ? 'Up next' : 'Continue'}: {last.title}</b><small>{[last.course, last.spot && `you stopped at ${last.spot}`].filter(Boolean).join(', ')}</small></span></button>}
+        {courses.length ? <>{!!taking.length && <div className="tiles">{taking.map(c => <Tile key={c.id} c={c} />)}</div>}{!!finished.length && <section className="done-row"><h2>Finished courses</h2><ul>{finished.map(c => <li key={c.id} style={hue(c.id)}><button onClick={() => go('course/' + c.id)}><GraduationCap size={18} /><span><b>{c.title}</b><small>{[`Finished ${date(c.finished)}`, c.score === null ? '' : `${Math.round(c.score)}%`].filter(Boolean).join(', ')}. See where to go next</small></span></button></li>)}</ul></section>}</>
           : <div className="start"><p className="lead">Pick any subject and Professor will find real courses on it, with their lectures, readings, homework and exams.</p><button className="primary" onClick={() => go('find')}>Find a course</button></div>}
-        <section className="shelfrow"><div className="top"><h2>Books you have read</h2><div className="row">{!!books.length && <button className="link" onClick={() => go('books')}>See all {books.length}</button>}<button onClick={() => setAdd(true)}>Add a book</button></div></div>
-          {books.length ? <ul className="covers">{books.slice(0, 6).map(b => <li key={b.id}><button onClick={() => go('book/' + b.id)}><Cover b={b} /><b>{b.title}</b><small>{b.shelf}</small></button></li>)}</ul> : <p className="quiet">Add a book to keep what you learned from it.</p>}</section>
+        <section className="shelfrow"><div className="top"><h2>Books</h2><div className="row">{!!books.length && <button className="link" onClick={() => go('books')}>See all {books.length}</button>}<button onClick={() => setAdd(true)}>Add a book</button></div></div>
+          {books.length ? <ul className="covers">{shown.slice(0, 6).map(b => <li key={b.id}><button onClick={() => go('book/' + b.id)}><Cover b={b} /><b>{b.title}</b><small>{b.state === 'reading' ? 'Reading now' : b.state === 'want' ? 'Want to read' : b.shelf}</small></button></li>)}</ul> : <p className="quiet">Add a book you have read or want to read, and keep what you learn from it.</p>}</section>
         {add && <AddBook onClose={() => setAdd(false)} />}
       </Page>
       {!!courses.length && <aside aria-label="To do"><h2>To do</h2>

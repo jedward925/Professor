@@ -15,7 +15,7 @@ export interface Option {
   title: string; school: string; teacher: string; year: string; basis: Basis; level: string; why: string; missing: string[]
   sources: Source[]; materials: Material[]; outline: string; counts: Counts; books: Book[]; weeks: number
 }
-export interface Found { subject: string; verdict: 'solid' | 'patchy' | 'thin'; note: string; before: { topic: string; why: string }[]; options: Option[]; nearby: string[] }
+export interface Found { subject: string; verdict: 'solid' | 'patchy' | 'thin'; note: string; before: { topic: string; why: string; covered?: string }[]; options: Option[]; nearby: string[] }
 export interface Search { id: number; subject: string; level: Level; state: 'running' | 'done' | 'failed'; stages: string[]; error: string; found: Found | null; made: number; dollars: number }
 
 export type ItemKind = 'watch' | 'read' | 'homework' | 'exam' | 'project' | 'practice'
@@ -23,15 +23,16 @@ export interface Group { name: string; percent: number }
 export interface Item { id: number; week: number; kind: ItemKind; title: string; refs: string[]; keys: string[]; group: string; minutes: number; made: boolean; due: string; done: number }
 export interface Week { n: number; title: string; aim: string; starts: string; items: Item[] }
 export interface CourseInfo { subject: string; option: Omit<Option, 'materials' | 'outline'>; before: Found['before'] }
-export interface Course { id: number; title: string; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
+export interface Course { id: number; title: string; shelf: string; finished: string; cards: number; rough: number; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
 export interface Share { real: number; made: number; percent: number }
-export interface CourseCard { id: number; title: string; school: string; weeks: number; week: number; done: number; total: number; next: string; nextId: number; starts: string; share: Share }
+export interface CourseCard { id: number; title: string; shelf: string; finished: string; score: number | null; cards: number; school: string; weeks: number; week: number; done: number; total: number; next: string; nextId: number; starts: string; share: Share }
 
 export interface Graded { itemId: number; title: string; course: string; courseId: number; percent: number }
 
 export interface BookInput { title: string; author: string; year: number; pages: number; shelf: string; topics: string[] }
-export interface BookHit extends BookInput { key: string; cover: number }
-export interface LibBook extends Omit<BookInput, 'cover'> { id: number; cover: string; about: string; by: '' | 'library' | 'ai' | 'you'; error: string; finished: string; made: number; learned: number; busy: boolean }
+export type Shelved = 'want' | 'reading' | 'read'
+export interface BookHit extends BookInput { key: string; cover: number; rating: number; raters: number }
+export interface LibBook extends Omit<BookInput, 'cover'> { id: number; cover: string; about: string; by: '' | 'library' | 'ai' | 'you'; error: string; finished: string; made: number; learned: number; busy: boolean; state: Shelved; rating: number; raters: number }
 export interface BookLink { kind: 'course' | 'book'; id: number; title: string; why: string }
 export interface Learned { id: number; bookId: number; book: string; html: string; spot: string; made: number }
 
@@ -55,3 +56,21 @@ export interface WorkFile { file: string; name: string; type: 'photo' | 'pdf' | 
 export interface Work { state: 'draft' | 'in' | 'graded'; html: string; files: WorkFile[]; began: number; minutes: number; sent: number; result: Result | null; points: number | null; outOf: number | null; error: string }
 export interface Paper { intro: string; questions: { text: string; points: number; answer: string; from: string }[] }
 export interface Standing { groups: (Group & { graded: number; total: number; score: number | null })[]; score: number | null }
+
+export interface Check { missed: { what: string; lesson: number; title: string }[]; wrong: { quote: string; why: string; lesson: number; title: string }[]; at: number }
+export interface Rough { itemId: number; title: string; kind: ItemKind; html: string }
+export interface Quote { itemId: number; title: string; part: number; page: number; quote: string }
+export interface Sheet { courseId: number; course: string; week: number; title: string; aim: string; weeks: { n: number; title: string }[]; html: string; memory: string; opened: boolean; rough: Rough[]; quotes: Quote[]; check: Check | null; error: string; busy: boolean }
+export interface SheetRow { n: number; title: string; starts: string; written: boolean; rough: number; start: string; at: number }
+export interface Notebook { courseId: number; course: string; now: number; finished: string; weeks: SheetRow[] }
+export interface Thought { id: number; text: string; made: number }
+export interface Wish { id: number; subject: string; why: string; made: number }
+export interface NextCourse { subject: string; kind: 'deeper' | 'applied' | 'nearby'; why: string }
+export interface NextBook extends BookHit { why: string; assigned: string[] }
+export interface Ideas { courses: NextCourse[]; books: NextBook[]; error: string; busy: boolean; at: number }
+export interface Weak { courseId: number; course: string; week: number; title: string; lessons: { id: number; title: string }[]; questions: { key: string; itemId: number; from: string; label: string; question: string; why: string }[]; cards: { id: number; front: string; lapses: number }[]; weight: number }
+export interface Dot { key: string; kind: 'shelf' | 'course' | 'book'; id: number; title: string; shelf: string; note: string; x: number; y: number }
+export interface Tie { a: string; b: string; why: string; own: boolean }
+export interface Atlas { dots: Dot[]; ties: Tie[]; near: { shelf: string; from: string }[]; width: number; height: number }
+export interface Hit { kind: 'course' | 'lesson' | 'page' | 'note' | 'book' | 'learned' | 'card' | 'thought' | 'wish'; title: string; sub: string; to: string }
+export interface Resume { itemId: number; part: number; title: string; course: string; courseId: number; kind: ItemKind; spot: string; fresh: boolean }

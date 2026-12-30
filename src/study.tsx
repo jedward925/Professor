@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Clock, KeyRound, Layers, NotebookPen, Plus, RotateCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Clock, KeyRound, Layers, NotebookPen, PanelRightClose, PanelRightOpen, Plus, RotateCw } from 'lucide-react'
 import type { Lesson, Material, Opened, WorkFile } from '../core/types.ts'
 import type { Web } from '../electron/page.ts'
 import { api, attempt, go, native, pane, pending, toast, useData, useEvent } from './api.ts'
@@ -20,7 +20,9 @@ type Send = (text: string, where: string, label: string, to: 'card' | 'note') =>
 export function StudyPage({ id, part, where }: { id: number; part: number; where: string }) {
   const [l, again, error] = useData(() => api.lesson(id), [id])
   const [at, setAt] = useState<At>({ part, where, n: 0 }), [side, setSide] = useState<Side>(''), [film, setFilm] = useState(false), [draft, setDraft] = useState<Draft | null>(null), [width, setWidth] = useState(() => +(localStorage.getItem('side') ?? 380))
-  const editor = useRef<Editor | null>(null), waiting = useRef('')
+  const editor = useRef<Editor | null>(null), waiting = useRef(''), [wide, setWide] = useState(() => localStorage.getItem('wide') === '1')
+  useEffect(() => { const f = () => setWide(w => { localStorage.setItem('wide', w ? '' : '1'); return !w }); addEventListener('professor-panel', f); return () => removeEventListener('professor-panel', f) }, [])
+  useEffect(() => { if (l) api.visit(id, at.part).catch(() => {}) }, [id, at.part, !!l])
   useEffect(() => { setAt(a => ({ part, where, n: a.n + 1 })) }, [part, where])
   useLayoutEffect(() => { document.documentElement.style.setProperty('--side', width + 'px'); localStorage.setItem('side', String(width)) }, [width])
   useEvent(e => { if (e.kind === 'work' && e.item === id) again() })
@@ -33,11 +35,13 @@ export function StudyPage({ id, part, where }: { id: number; part: number; where
   const now = tabs[Math.min(at.part, tabs.length - 1)], index = Math.max(0, Math.min(at.part, tabs.length - 1))
   const link = useCallback((h: string) => { const [, page, a, b, c] = h.split('/'); if (page === 'study' && +a === id) setAt(x => ({ part: +b || 0, where: c ?? '', n: x.n + 1 })); else location.hash = h }, [id])
   const write = (html: string) => { const e = editor.current; if (e) e.chain().focus('end').insertContent(html).run(); else waiting.current += html }
+  const reveal = () => { if (wide) dispatchEvent(new Event('professor-panel')) }
   const send: Send = (text, spot, label, to) => {
+    reveal()
     if (to === 'card') { setDraft({ kind: 'fill', front: text ? para(text) : '', back: '', quote: label, spot: `${index}/${spot}`, courseId: l!.courseId, itemId: id }); setSide('cards') }
     else { setSide('notes'); write(`<blockquote>${para(text)}<p><a href="#/study/${id}/${index}/${spot}">${esc(label)}</a></p></blockquote><p></p>`) }
   }
-  if (error) return <div className="page"><p className="quiet">{error}</p><p><button onClick={() => go('today')}>Go to Today</button></p></div>
+  if (error) return <div className="page"><p className="quiet">{error}</p><p><button onClick={() => go('today')}>Go to Dashboard</button></p></div>
   if (!l) return null
   const does = !['watch', 'read'].includes(l.item.kind), open = !l.item.done && l.work?.state !== 'in' && l.work?.state !== 'graded', locked = l.item.kind === 'exam' && open && !l.work?.began && !(l.item.made && !l.paper), sitting = l.item.kind === 'exam' && open && !!l.work?.began
   const show: Side = sitting || locked ? 'work' : side || (does ? 'work' : 'notes')
@@ -45,11 +49,11 @@ export function StudyPage({ id, part, where }: { id: number; part: number; where
   const done = async () => { const on = !l.item.done; if (await attempt(async () => { await api.check(id, on); return true })) { again(); if (on) toast(l.held ? `Done. The ${l.paper ? '' : 'official '}answers are open now.` : 'Done', l.after ? { label: 'Next', run: () => go('study/' + l.after) } : undefined) } }
   const drag = (e: React.PointerEvent) => { const el = e.currentTarget; el.setPointerCapture(e.pointerId); const move = (m: PointerEvent) => setWidth(Math.max(300, Math.min(innerWidth - 420, innerWidth - m.clientX))); el.addEventListener('pointermove', move as never); el.addEventListener('pointerup', () => el.removeEventListener('pointermove', move as never), { once: true }) }
   return (
-    <div className="desk">
+    <div className={wide ? 'desk wide' : 'desk'}>
       <header><button className="icon" aria-label={`Back to ${l.course}`} title={`Back to ${l.course}`} onClick={() => go('course/' + l.courseId)}><ArrowLeft size={17} /></button><KindIcon kind={l.item.kind} /><div className="grow"><h1 className="clip">{l.item.title}</h1><small className="clip">{l.course}, week {l.item.week}</small></div>
         {sitting && l.work!.minutes > 0 && <Timer began={l.work!.began} minutes={l.work!.minutes} />}
         {!sitting && !locked && (l.work?.state === 'in' || l.work?.state === 'graded' ? <span className="done row"><Check size={16} />Turned in</span> : <button className={l.item.done ? 'done' : does ? '' : 'primary'} aria-pressed={!!l.item.done} onClick={done}><Check size={15} />{l.item.done ? 'Done' : 'Mark as done'}</button>)}
-        <button className="icon" aria-label="Previous lesson" title="Previous lesson" disabled={!l.before} onClick={() => go('study/' + l.before)}><ChevronLeft size={18} /></button><button className="icon" aria-label="Next lesson" title="Next lesson" disabled={!l.after} onClick={() => go('study/' + l.after)}><ChevronRight size={18} /></button></header>
+        <button className="icon" aria-label="Previous lesson" title="Previous lesson" disabled={!l.before} onClick={() => go('study/' + l.before)}><ChevronLeft size={18} /></button><button className="icon" aria-label="Next lesson" title="Next lesson" disabled={!l.after} onClick={() => go('study/' + l.after)}><ChevronRight size={18} /></button><button className="icon" aria-pressed={wide} aria-label={wide ? 'Show the side panel' : 'Hide the side panel'} title={(wide ? 'Show the side panel' : 'Hide the side panel') + ' (⌘\\)'} onClick={() => dispatchEvent(new Event('professor-panel'))}>{wide ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}</button></header>
       <div className="left">
         {tabs.length > 1 && !locked && <div className="tabs" role="tablist" aria-label="Parts of this lesson">{tabs.map((t, i) => <button key={i} role="tab" aria-selected={i === index} title={t.name} onClick={() => setAt(a => ({ part: i, where: '', n: a.n + 1 }))}>{t.key && <KeyRound size={13} />}<span className="clip">{t.name}</span></button>)}</div>}
         {locked ? <Cover key={id} l={l} /> : l.item.made && !l.paper ? <Unwritten l={l} /> : !now ? <p className="blank">This lesson has nothing to open.</p>
@@ -60,9 +64,9 @@ export function StudyPage({ id, part, where }: { id: number; part: number; where
       <aside className="side" aria-label="Notes and cards">
         {l.aim && <p className="aim"><b>This week</b> {l.aim}</p>}
         {(l.held > 0 || l.inside && !l.item.done) && !locked && <p className="aim key"><KeyRound size={13} />{l.held ? `The ${l.paper ? '' : 'official '}answers open when you turn this in${sitting ? '' : ' or mark it as done'}.` : 'The answers are in the same file, so stop before you reach them.'}</p>}
-        {!sitting && !locked && <Seg label="Side panel" value={show} onChange={setSide} options={[...does ? [['work', 'Work'] as [Side, string]] : [], ['notes', 'Notes'], ['cards', 'Cards']]} />}
+        {!sitting && !locked && <div className="row"><Seg label="Side panel" value={show} onChange={setSide} options={[...does ? [['work', 'Work'] as [Side, string]] : [], ['notes', 'Rough notes'], ['cards', 'Cards']]} /><span className="grow" /><button className="icon" aria-label="Open this week’s notebook page" title="Open this week’s notebook page" onClick={() => go(`notebook/${l.courseId}/${l.item.week}`)}><NotebookPen size={17} /></button></div>}
         {does && !locked && <div className="fill" hidden={show !== 'work'}><WorkPanel key={id} l={l} onShow={see} onCard={d => { setDraft(d); setSide('cards') }} again={again} /></div>}
-        <div className="fill" hidden={show !== 'notes'}><Notes key={id} l={l} index={index} film={film} onReady={e => { editor.current = e; if (waiting.current) { write(waiting.current); waiting.current = '' } }} onLink={link} /></div>
+        <div className="fill" hidden={show !== 'notes'}><Notes key={id} l={l} index={index} film={film} onCard={t => send(t, '', l.item.title, 'card')} onReady={e => { editor.current = e; if (waiting.current) { write(waiting.current); waiting.current = '' } }} onLink={link} /></div>
         {show === 'cards' && <Cards l={l} index={index} film={film} draft={draft} setDraft={setDraft} />}
       </aside>
     </div>
@@ -125,12 +129,13 @@ function WebView({ o, m, at, covered, onFilm, actions, onSend }: { o: Exclude<Op
   )
 }
 
-function Notes({ l, index, film, onReady, onLink }: { l: Lesson; index: number; film: boolean; onReady: (e: Editor) => void; onLink: (h: string) => void }) {
+function Notes({ l, index, film, onReady, onLink, onCard }: { onCard: (text: string) => void; l: Lesson; index: number; film: boolean; onReady: (e: Editor) => void; onLink: (h: string) => void }) {
   const [start] = useState(l.note), next = useRef(l.note), saved = useRef(l.note), timer = useRef(0), ed = useRef<Editor | null>(null)
   const flush = useCallback(async () => { clearTimeout(timer.current); const v = next.current; if (v === saved.current) return; const was = saved.current; saved.current = v; if (!await attempt(async () => { await api.saveNote(l.item.id, v); return true })) saved.current = was }, [l.item.id])
   useEffect(() => { pending.add(flush); const f = () => { flush() }; addEventListener('beforeunload', f); addEventListener('blur', f); return () => { pending.delete(flush); removeEventListener('beforeunload', f); removeEventListener('blur', f); flush() } }, [flush])
   const stamp = async () => { const t = await pane.time().catch(() => 0); ed.current?.chain().focus().insertContent([{ type: 'text', text: clock(t), marks: [{ type: 'link', attrs: { href: `#/study/${l.item.id}/${index}/${t}` } }] }, { type: 'text', text: ' ' }]).run() }
-  return <RichText html={start} label="Notes" placeholder="Write your notes here" onLink={onLink} onReady={e => { ed.current = e; onReady(e) }} onChange={h => { next.current = h; clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }}
+  const more = film ? [{ name: 'Time in the video', also: 'moment stamp clock', icon: Clock, run: (c: { run: () => unknown }) => { c.run(); stamp() } }] : []
+  return <RichText blocks more={more} onCard={onCard} html={start} label="Notes" placeholder="Write rough notes, or press / for commands" onLink={onLink} onReady={e => { ed.current = e; onReady(e) }} onChange={h => { next.current = h; clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }}
     extra={film && <button type="button" className="tool text stamp" title="Add a link to this moment in the video" onMouseDown={e => e.preventDefault()} onClick={stamp}><Clock size={14} />Time</button>} />
 }
 

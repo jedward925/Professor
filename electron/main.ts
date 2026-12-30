@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, screen, nativeTheme, net, Notification, protocol, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -43,8 +43,8 @@ const send = (e: Event | PageEvent) => { if (win && !win.isDestroyed()) win.webC
 
 function serve(request: Request): Response {
   const url = new URL(request.url), root = join(__dirname, 'renderer')
-  const saved = url.pathname.match(/^\/(files|work)\/([\da-f]{32}\.(?:pdf|jpg))$/)
-  const file = saved ? join(saved[1] === 'files' ? core.files : core.works.dir, saved[2]) : join(root, normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)))
+  const saved = url.pathname.match(/^\/(files|work|pics)\/([\da-f]{32}\.(?:pdf|jpg))$/)
+  const file = saved ? join(saved[1] === 'files' ? core.files : saved[1] === 'pics' ? core.pics : core.works.dir, saved[2]) : join(root, normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)))
   if (url.host !== 'app' || (!saved && !file.startsWith(root + sep)) || !existsSync(file)) return new Response(null, { status: 404 })
   return new Response(new Uint8Array(readFileSync(file)), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' } })
 }
@@ -84,6 +84,26 @@ function openWindow() {
   w.loadURL(ORIGIN + '/')
 }
 
+let slip: BrowserWindow | null = null
+function capture() {
+  if (slip) { if (slip.isVisible()) return slip.hide(); return present() }
+  slip = new BrowserWindow({ width: 520, height: 176, show: false, frame: false, resizable: false, fullscreenable: false, minimizable: false, maximizable: false, alwaysOnTop: true, skipTaskbar: true, type: 'panel', title: 'Quick thought', backgroundColor: nativeTheme.shouldUseDarkColors ? '#201b1c' : '#ffffff', webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } })
+  slip.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  slip.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  slip.webContents.on('will-navigate', e => e.preventDefault())
+  slip.on('blur', () => { if (!TEST) slip?.hide() })
+  slip.on('closed', () => { slip = null })
+  slip.once('ready-to-show', present)
+  slip.loadURL(ORIGIN + '/#/capture')
+}
+function present() {
+  if (!slip || TEST) return
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  slip.setPosition(Math.round(a.x + (a.width - 520) / 2), Math.round(a.y + a.height * 0.22)); slip.show(); slip.focus()
+}
+const SHORTCUT = 'Control+Alt+N'
+const listen = (on: boolean): boolean => { globalShortcut.unregister(SHORTCUT); return !on || TEST || globalShortcut.register(SHORTCUT, capture) }
+
 function handle(channel: string, table: () => Record<string, (...a: any[]) => unknown>) {
   ipcMain.handle(channel, async (e, method: string, args: unknown[]) => {
     try {
@@ -97,9 +117,9 @@ function menu() {
   const go = (cmd: string) => () => { win?.webContents.send('menu', cmd) }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Professor', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: go('settings') }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
-    { label: 'File', submenu: [{ label: 'Find a course', accelerator: 'Cmd+N', click: go('find') }, { label: 'Review cards', accelerator: 'Cmd+R', click: go('review') }, { type: 'separator' }, { role: 'close' }] },
+    { label: 'File', submenu: [{ label: 'Find a course', accelerator: 'Cmd+N', click: go('find') }, { label: 'Review cards', accelerator: 'Cmd+R', click: go('review') }, { label: 'New quick thought', accelerator: 'Cmd+Shift+N', click: capture }, { type: 'separator' }, { label: 'Search everything', accelerator: 'Cmd+K', click: go('seek') }, { type: 'separator' }, { role: 'close' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
+    { label: 'View', submenu: [{ label: 'Show or hide the side panel', accelerator: 'Cmd+\\', click: go('panel') }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
     { role: 'windowMenu' },
   ]))
 }
@@ -141,18 +161,27 @@ else {
       setAtLogin: (on: boolean) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on }) },
       tryReminder: () => { if (!TEST && !Notification.isSupported()) throw new Error('This Mac does not allow notifications from Professor.'); return remind(core.nudge() ?? { title: 'Reminders are working', body: 'Nothing is due right now.' }) },
       openWork: (file: string) => { if (/^[\da-f]{32}\.\w{1,5}$/.test(file) && existsSync(join(core.works.dir, file)) && !TEST) shell.showItemInFolder(join(core.works.dir, file)) },
+      pickFolder: async () => { if (TEST) return process.env.PROFESSOR_DIR!; const r = await dialog.showOpenDialog(win!, { title: 'Choose a folder for copies of your notes', buttonLabel: 'Keep copies here', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? '' : r.filePaths[0] },
+      showCopies: () => { const to = core.settings().copies; if (to && !TEST) shell.openPath(existsSync(join(to, 'Professor notes')) ? join(to, 'Professor notes') : to) },
+      capture: (on: boolean) => listen(!!on),
+      endCapture: () => { slip?.hide() },
       folder: () => { if (!TEST) shell.openPath(core.dir) },
     }))
     menu()
+    if (core.settings().capture && !listen(true)) console.error('capture', 'shortcut taken')
+    setTimeout(() => { core.settleIn().catch(e => console.error('subjects', e)) }, 12000)
     if (!(app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin)) openWindow()
     const check = () => { try { const n = core.timeUp() ?? core.reminder(); if (n) remind(n).catch(e => console.error('reminder', e)) } catch (e) { console.error('reminder', e) } }
     setTimeout(check, 8000)
     setInterval(check, 30000)
+    const copy = () => { try { core.copy() } catch (e) { console.error('copies', e) } }
+    setTimeout(copy, 20000)
+    setInterval(copy, 300000)
     const backup = () => { try { core.backup() } catch (e) { console.error('backup', e) } }
     setTimeout(backup, 5000)
     setInterval(backup, 3600000)
   })
-  app.on('activate', () => { if (!win && core) openWindow() })
+  app.on('activate', () => { if (!win && core && !slip?.isVisible()) openWindow() })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin' || TEST) app.quit() })
-  app.on('will-quit', () => { try { core?.close() } catch (e) { console.error(e) } })
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); try { core?.copy() } catch (e) { console.error('copies', e) } try { core?.close() } catch (e) { console.error(e) } })
 }

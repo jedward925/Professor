@@ -13,7 +13,7 @@ export const PROPOSAL = obj({
   subject: str('The subject in its usual form, such as "Beekeeping" or "Linear Algebra"'),
   verdict: one(['solid', 'patchy', 'thin'], 'solid: enough real material for a complete course. patchy: a worthwhile course with clear gaps. thin: too little real material to build a course'),
   note: str('One or two plain sentences on what exists for this subject. Empty when there is nothing the learner needs to know'),
-  before: list(obj({ topic: str('What to know first'), why: str('One short sentence') }), 'Real prerequisites only. Empty when there are none'),
+  before: list(obj({ topic: str('What to know first'), why: str('One short sentence'), covered: str('The exact line from the list of what the learner already knows that teaches this topic. Empty when none does') }), 'Real prerequisites only. Empty when there are none'),
   options: list(obj({
     title: str('Course title'), school: str('University or universities, or the main author or organization'), teacher: str('Professor or author, or empty'), year: str('Year taught, or empty'),
     basis: one(['full', 'combined', 'assembled'], 'full: one university course as taught. combined: parts of several courses. assembled: no course exists, so it is built from books, videos and guides'),
@@ -85,21 +85,22 @@ export async function settle(raw: any, open: (url: string) => Promise<Look>): Pr
     options.push({ title: s(o.title) || s(raw.subject), school: s(o.school), teacher: s(o.teacher), year: s(o.year, 20), basis: is<Basis>(o.basis, ['full', 'combined', 'assembled'], 'combined'), level: s(o.level), why: s(o.why, 600), missing: a(o.missing).map(x => s(x, 160)).filter(Boolean).slice(0, 6), weeks: Math.min(40, Math.max(1, Math.round(+o.weeks) || 12)), sources, materials, outline: outline.join('\n\n').slice(0, 14000), counts: count(materials), books })
   }
   const verdict = is(raw?.verdict, ['solid', 'patchy', 'thin'] as const, 'patchy')
-  return { subject: s(raw?.subject, 120), verdict: options.length ? verdict : 'thin', note: s(raw?.note, 800), before: a(raw?.before).slice(0, 6).map(b => ({ topic: s(b.topic), why: s(b.why) })).filter(b => b.topic), options, nearby: a(raw?.nearby).map(x => s(x, 80)).filter(Boolean).slice(0, 4) }
+  return { subject: s(raw?.subject, 120), verdict: options.length ? verdict : 'thin', note: s(raw?.note, 800), before: a(raw?.before).slice(0, 6).map(b => ({ topic: s(b.topic), why: s(b.why), ...(s(b.covered) ? { covered: s(b.covered) } : {}) })).filter(b => b.topic), options, nearby: a(raw?.nearby).map(x => s(x, 80)).filter(Boolean).slice(0, 4) }
 }
 
-export async function find(brain: Brain, subject: string, level: Level, stage: (text: string) => void, signal: AbortSignal): Promise<Found> {
+export async function find(brain: Brain, subject: string, level: Level, stage: (text: string) => void, signal: AbortSignal, knows: string[] = []): Promise<Found> {
   stage('Reading the MIT, Yale and OpenStax catalogs')
   const [shelf, hits] = await Promise.all([shelves(), catalog(subject)])
   const open = (url: string) => look(url)
   const raw = await brain.research({
     system: system(shelf.map(x => `${x.title} | ${x.about} | ${x.url}`).join('\n')),
-    prompt: `Subject, exactly as the learner typed it: ${JSON.stringify(subject)}\nLevel: ${LEVEL[level]}\n\nMIT OpenCourseWare search results for those words:\n${hits.map(h => `${h.title} | ${h.about} | ${h.url}`).join('\n') || 'None.'}`,
+    prompt: `Subject, exactly as the learner typed it: ${JSON.stringify(subject)}\nLevel: ${LEVEL[level]}\nThe learner already knows, one per line:\n${knows.slice(0, 80).map(k => k.replace(/\s+/g, ' ')).join('\n') || 'Nothing listed.'}\n\nMIT OpenCourseWare search results for those words:\n${hits.map(h => `${h.title} | ${h.about} | ${h.url}`).join('\n') || 'None.'}`,
     propose: { description: 'Give the finished result to the learner. Call this once, after checking every source.', schema: PROPOSAL },
     searches: 10, signal, onSearch: q => stage(`Searching: ${q}`),
     check: async urls => (await Promise.all(urls.map(async u => { const l = await open(u); const c = count(l.materials), n = [[c.video, 'video'], [c.reading, 'reading'], [c.homework, 'assignment'], [c.exam, 'exam']].filter(([k]) => k).map(([k, w]) => `${k} ${w}${k === 1 ? '' : 's'}`).join(', '); if (l.state === 'open') stage(`Opened ${l.title || new URL(l.url).hostname}${n ? `: ${n}` : ''}`); return brief(l) }))).join('\n\n'),
   })
   if (signal.aborted) throw new Error('Stopped.')
   stage('Checking every link')
-  return settle(raw, open)
+  const f = await settle(raw, open), known = new Map(knows.map(k => [k.toLowerCase().replace(/\s+/g, ' ').trim(), k]))
+  return { ...f, before: f.before.map(({ covered, ...b }) => { const k = known.get((covered ?? '').toLowerCase()); return k ? { ...b, covered: k } : b }) }
 }

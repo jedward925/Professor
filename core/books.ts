@@ -6,9 +6,9 @@ import type { Db } from './db.ts'
 import { plain, words } from './desk.ts'
 import { type Get, get, pull } from './net.ts'
 import { SHELVES, shelfOf, topicsOf } from './shelves.ts'
-import type { BookHit, BookInput, BookLink, Learned, LibBook } from './types.ts'
+import type { BookHit, BookInput, BookLink, Learned, LibBook, Shelved } from './types.ts'
 
-const FIELDS = 'key,title,author_name,first_publish_year,cover_i,number_of_pages_median,ddc,lcc,subject,editions,editions.key,editions.title,editions.cover_i,editions.language'
+const FIELDS = 'key,title,author_name,first_publish_year,cover_i,number_of_pages_median,ddc,lcc,subject,editions,editions.key,editions.title,editions.cover_i,editions.language,ratings_average,ratings_count'
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string')
 const line = (v: unknown, max = 300) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : ''
 const whole = (v: unknown, most: number) => { const n = Math.round(+(v as number)); return n > 0 && n <= most ? n : 0 }
@@ -26,8 +26,8 @@ export async function lookUp(q: string, open: Get = get): Promise<BookHit[]> {
   for (const d of docs) {
     const author = list(d.author_name).slice(0, 3).map(named).join(', '), ed = (Array.isArray(d.editions?.docs) ? d.editions.docs : []).find((e: any) => list(e?.language).includes('eng')), title = line(ed?.title) || line(d.title)
     if (!/^\/works\/OL\d+W$/.test(d.key) || !title || !author) continue
-    const same = `${title} ${author}`.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' '), h = hits.get(same) ?? { key: d.key, title, author, year: 0, pages: 0, cover: 0, shelf: '', topics: [], ddc: [], lcc: [], subjects: [] }, year = whole(d.first_publish_year, 9999)
-    hits.set(same, { ...h, year: h.year && year ? Math.min(h.year, year) : h.year || year, pages: h.pages || whole(d.number_of_pages_median, 20000), cover: h.cover || whole(ed?.cover_i, 1e12) || whole(d.cover_i, 1e12), ddc: [...h.ddc, ...list(d.ddc)], lcc: [...h.lcc, ...list(d.lcc)], subjects: [...h.subjects, ...list(d.subject)] })
+    const same = `${title} ${author}`.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' '), h = hits.get(same) ?? { key: d.key, title, author, year: 0, pages: 0, cover: 0, shelf: '', topics: [], rating: 0, raters: 0, ddc: [], lcc: [], subjects: [] }, year = whole(d.first_publish_year, 9999), n = whole(d.ratings_count, 1e9), stars = n && d.ratings_average >= 1 && d.ratings_average <= 5 ? +d.ratings_average : 0, all = h.raters + (stars ? n : 0)
+    hits.set(same, { ...h, raters: all, rating: all ? (h.rating * h.raters + (stars ? stars * n : 0)) / all : 0, year: h.year && year ? Math.min(h.year, year) : h.year || year, pages: h.pages || whole(d.number_of_pages_median, 20000), cover: h.cover || whole(ed?.cover_i, 1e12) || whole(d.cover_i, 1e12), ddc: [...h.ddc, ...list(d.ddc)], lcc: [...h.lcc, ...list(d.lcc)], subjects: [...h.subjects, ...list(d.subject)] })
   }
   return [...hits.values()].slice(0, 8).map(({ ddc, lcc, subjects, ...h }) => ({ ...h, shelf: shelfOf(ddc, lcc), topics: topicsOf(subjects) }))
 }
@@ -48,7 +48,7 @@ export const CATALOG = obj({
   about: { type: 'string', description: 'One plain sentence on what the book teaches. Empty when you do not know this book' },
   courses: near('courses'), books: near('other books'),
 })
-const LIBRARIAN = `You catalog books in Professor, an app for one adult who enjoys school. The learner has read the book you are given.
+const LIBRARIAN = `You catalog books in Professor, an app for one adult who enjoys school. The learner has read the book you are given, or plans to.
 
 - Choose the shelf where the learner would look for it, going by what the book teaches. The library's own shelf is usually right.
 - Reuse a topic from the learner's list when it means the same thing. Add a new one only when none fits. Capitalize the first word only, apart from names.
@@ -58,7 +58,7 @@ const LIBRARIAN = `You catalog books in Professor, an app for one adult who enjo
 
 export class Books {
   constructor(private db: Db, private files: string, private now: () => number) {}
-  private row(r: any): Omit<LibBook, 'busy'> { return { id: r.id, title: r.title, author: r.author, year: r.year, pages: r.pages, cover: r.cover, shelf: r.shelf, topics: JSON.parse(r.topics), about: r.about, by: r.by, error: r.error, finished: r.finished, made: r.made, learned: r.learned ?? 0 } }
+  private row(r: any): Omit<LibBook, 'busy'> { return { id: r.id, title: r.title, author: r.author, year: r.year, pages: r.pages, cover: r.cover, shelf: r.shelf, topics: JSON.parse(r.topics), about: r.about, by: r.by, error: r.error, finished: r.finished, made: r.made, learned: r.learned ?? 0, state: r.state, rating: r.rating, raters: r.raters } }
   all(q = ''): Omit<LibBook, 'busy'>[] {
     const w = words(q)
     return this.db.all(`select b.*, (select count(*) from learned where book_id=b.id and trashed=0) learned from books b where b.trashed=0${` and (b.title || ' ' || b.author || ' ' || b.shelf || ' ' || b.topics || ' ' || coalesce((select group_concat(text, ' ') from learned where book_id=b.id and trashed=0), '')) like ? escape '\\'`.repeat(w.length)} order by b.made desc, b.id desc`, ...w).map(r => this.row(r))
@@ -75,13 +75,13 @@ export class Books {
     const notes = this.learned('', id)
     return { ...this.row(r), learned: notes.length, links, notes }
   }
-  add(b: BookHit | BookInput): { id: number; fresh: boolean } {
+  add(b: BookHit | BookInput, state: Shelved = 'read'): { id: number; fresh: boolean } {
     const hit = 'key' in b ? b : null, title = line(b.title), author = line(b.author)
     if (!title) throw new Error('Type the title first.')
     if (hit && !/^\/works\/OL\d+W$/.test(hit.key)) throw new Error('That book could not be added.')
     const have = this.db.get('select id from books where trashed=0 and (key<>\'\' and key=? or lower(title)=lower(?) and lower(author)=lower(?))', hit?.key ?? '', title, author)
     if (have) return { id: have.id, fresh: false }
-    return { fresh: true, id: this.db.run('insert into books(key, title, author, year, pages, shelf, topics, by, made) values(?,?,?,?,?,?,?,?,?)', hit?.key ?? '', title, author, whole(b.year, 9999), whole(b.pages, 20000), SHELVES.includes(b.shelf as never) ? b.shelf : 'General', JSON.stringify(this.topics(b.topics)), hit ? 'library' : '', this.now()) }
+    return { fresh: true, id: this.db.run('insert into books(key, title, author, year, pages, shelf, topics, by, made, state, rating, raters) values(?,?,?,?,?,?,?,?,?,?,?,?)', hit?.key ?? '', title, author, whole(b.year, 9999), whole(b.pages, 20000), SHELVES.includes(b.shelf as never) ? b.shelf : 'General', JSON.stringify(this.topics(b.topics)), hit ? 'library' : '', this.now(), state, Math.min(5, Math.max(0, +(hit?.rating ?? 0) || 0)), whole(hit?.raters, 1e9)) }
   }
   private topics(v: unknown): string[] { const seen = new Set<string>(); return list(v).map(t => line(t.replace(/,/g, ' '), 40)).filter(t => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase())).slice(0, 8) }
   edit(id: number, b: BookInput) {
@@ -89,6 +89,7 @@ export class Books {
     if (!title) throw new Error('Type the title first.')
     this.db.run(`update books set title=?, author=?, year=?, pages=?, shelf=?, topics=?, by='you', error='' where id=?`, title, line(b.author), whole(b.year, 9999), whole(b.pages, 20000), SHELVES.includes(b.shelf as never) ? b.shelf : 'General', JSON.stringify(this.topics(b.topics)), id)
   }
+  shelve(id: number, state: Shelved) { if (!['want', 'reading', 'read'].includes(state)) throw new Error('Choose a list for the book.'); this.db.run('update books set state=? where id=?', state, id) }
   finish(id: number, day: string) { if (day && !/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('Choose a date.'); this.db.run('update books set finished=? where id=?', day, id) }
   drop(id: number, on: boolean) { this.db.run('update books set trashed=? where id=?', on ? this.now() : 0, id) }
   async fill(id: number, cover: number, live: () => boolean) {

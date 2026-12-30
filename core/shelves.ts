@@ -10,3 +10,9 @@ export function shelfOf(ddc: string[], lcc: string[]): ShelfName {
 }
 const NOISE = /bestseller|new york times|nyt|reviewed|fiction|accessible|protected|daisy|in library|large type|open library|staff pick|textbook|general|collection|manual for|long now|translations|\d|[:=/()[\]&,]|\bespace|\bunivers\b|\b(de|da|del|du|des|et|und|van|von|la|le|el)\b|\w(ologie|ique|iques|idad|ismo|eit|schap|aties|ung|ungen|iek|oria)\b/i
 export const topicsOf = (subjects: string[]) => { const seen = new Set<string>(); return subjects.map(s => s.replace(/\s+/g, ' ').trim()).filter(s => /^[\x20-\x7e]{3,32}$/.test(s) && !NOISE.test(s) && /[a-z]/.test(s) && s.split(' ').length < 5 && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase())).slice(0, 5).map(s => s[0].toUpperCase() + s.slice(1)) }
+
+const NAMES = /^(arts|biology|chemistry|computing|economics|education|engineering|gardening|geography|history|law|literature|mathematics|music|philosophy|physics|astronomy|politics|psychology|religion)$/
+export function named(subject: string): ShelfName | null {
+  const words = new Set(subject.toLowerCase().match(/\p{L}+/gu) ?? []), hits = SHELVES.filter(s => s.toLowerCase().split(' and ').some(n => NAMES.test(n) && words.has(n)))
+  return hits.length === 1 ? hits[0] : null
+}

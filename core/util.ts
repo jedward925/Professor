@@ -11,7 +11,7 @@ export function dayStart(day: number): number {
   return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), ROLLOVER).getTime()
 }
 
-export const strip = (html: string) => html.replace(/<(br|\/p|\/div|\/li|\/h\d|\/td)[^>]*>/gi, ' ').replace(/<[^>]+>/g, '')
+export const strip = (html: string) => html.replace(/<(br|\/p|\/div|\/li|\/h\d|\/td|\/th|\/summary|\/pre|\/blockquote)[^>]*>/gi, ' ').replace(/<[^>]+>/g, '')
   .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
 
 export function gap(ms: number): string {

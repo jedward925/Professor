@@ -6,19 +6,9 @@ import type { Draft } from './cards.tsx'
 import { RichText } from './editor.tsx'
 import { rich } from '../core/rich.ts'
 import { Html } from './html.tsx'
+import { isImage, photo } from './pics.ts'
 import { Dialog, plural } from './ui.tsx'
 
-const IMAGE = /\.(jpe?g|png|heic|heif|webp|gif|tiff?)$/i
-async function photo(f: File): Promise<Uint8Array> {
-  let bmp: ImageBitmap
-  try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }) } catch {
-    const ext = f.name.match(/\.\w+$/)?.[0].toLowerCase() ?? ''
-    bmp = await createImageBitmap(new Blob([new Uint8Array(await api.toJpeg(new Uint8Array(await f.arrayBuffer()), ext))], { type: 'image/jpeg' }), { imageOrientation: 'from-image' })
-  }
-  const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height)), c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k)), x = c.getContext('2d')!
-  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close()
-  return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 })).arrayBuffer())
-}
 const score = (n: number) => String(+n.toFixed(1))
 export const percent = (a: number, b: number) => b ? Math.round(100 * a / b) : 0
 const WORD: Record<Verdict, string> = { full: 'Right', part: 'Partly right', none: 'Not right', blank: 'Left blank' }
@@ -39,12 +29,12 @@ function Doing({ l, on, onShow, again }: { l: Lesson; on: boolean; onShow: (f: W
   const id = l.item.id, [start] = useState(l.work?.html ?? ''), next = useRef(start), saved = useRef(start), timer = useRef(0), pick = useRef<HTMLInputElement>(null), [busy, setBusy] = useState(0), [over, setOver] = useState(false), [ask, setAsk] = useState(false)
   const flush = useCallback(async () => { clearTimeout(timer.current); const v = next.current; if (v === saved.current) return true; const was = saved.current; saved.current = v; const ok = await attempt(async () => { await api.saveWork(id, v); return true }); if (!ok) saved.current = was; return !!ok }, [id])
   useEffect(() => { pending.add(flush); const f = () => { flush() }; addEventListener('beforeunload', f); addEventListener('blur', f); return () => { pending.delete(flush); removeEventListener('beforeunload', f); removeEventListener('blur', f); flush() } }, [flush])
-  const add = async (list: File[]) => { if (!list.length) return; setBusy(n => n + list.length); for (const f of list) { await attempt(async () => { const image = f.type.startsWith('image/') || IMAGE.test(f.name); await api.addFile(id, image ? f.name.replace(/\.\w+$/, '') + '.jpg' : f.name, image ? await photo(f) : new Uint8Array(await f.arrayBuffer())) }); setBusy(n => n - 1) } again() }
+  const add = async (list: File[]) => { if (!list.length) return; setBusy(n => n + list.length); for (const f of list) { await attempt(async () => { const image = isImage(f); await api.addFile(id, image ? f.name.replace(/\.\w+$/, '') + '.jpg' : f.name, image ? await photo(f) : new Uint8Array(await f.arrayBuffer())) }); setBusy(n => n - 1) } again() }
   const send = async () => { setAsk(false); if (await flush()) await attempt(async () => { await api.turnIn(id, on) }) }
   const paper = l.item.kind === 'project' || l.item.kind === 'practice'
   return (
     <div className={'fill work' + (over ? ' drop' : '')} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false) }} onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); setOver(false); add([...e.dataTransfer.files]) } }} onPasteCapture={e => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); e.stopPropagation(); add(f) } }}>
-      <RichText html={start} label="Your answers" placeholder={paper ? 'Write here, or add photos and files' : 'Type your answers here, or work on paper and add photos'} onChange={h => { next.current = h; clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }} />
+      <RichText bar html={start} label="Your answers" placeholder={paper ? 'Write here, or add photos and files' : 'Type your answers here, or work on paper and add photos'} onChange={h => { next.current = h; clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }} />
       <div className="tray">
         <Files list={l.work?.files ?? []} onShow={onShow} onDrop={f => attempt(async () => { await api.dropFile(id, f.file); again() })} />
         <div className="row"><button onClick={() => pick.current?.click()}><Paperclip size={15} />Add photos or files</button>{busy > 0 && <Loader2 size={16} className="spin" />}<span className="grow" /><button className="primary" disabled={busy > 0} onClick={() => setAsk(true)}>Turn in</button></div>

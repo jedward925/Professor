@@ -5,7 +5,9 @@ import 'katex/dist/katex.min.css'
 import { renderCloze } from '../core/cloze.ts'
 import type { FactRow } from '../core/types.ts'
 
-export const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_ATTR: ['style', 'id', 'name', 'src'], FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed', 'svg', 'math', 'img', 'video', 'audio'], ALLOWED_URI_REGEXP: /^(?:https?:|#\/)/i })
+const PIC = /^\/pics\/[\da-f]{32}\.jpg$/
+DOMPurify.addHook('uponSanitizeElement', (n, d) => { if (d.tagName === 'img' && !PIC.test((n as Element).getAttribute('src') ?? '')) n.parentNode?.removeChild(n) })
+export const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_ATTR: ['style', 'id', 'name', 'srcset', 'colwidth'], FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed', 'svg', 'math', 'video', 'audio', 'source', 'picture'], ALLOWED_URI_REGEXP: /^(?:https?:|#\/|\/pics\/[\da-f]{32}\.jpg$)/i })
 export const formula = (latex: string, displayMode = false) => katex.renderToString(latex, { displayMode, throwOnError: false, errorColor: 'var(--bad)' })
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 export const para = (s: string) => s.trim().split(/\n+/).map(l => `<p>${esc(l)}</p>`).join('')

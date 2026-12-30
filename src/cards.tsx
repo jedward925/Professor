@@ -25,10 +25,11 @@ export function CardForm({ draft, onDone, pick }: { draft: Draft; onDone: () => 
   )
 }
 
-export function CardsPage() {
+export function CardsPage({ open }: { open: number }) {
   const [q, setQ] = useState(''), [course, setCourse] = useState(0), [edit, setEdit] = useState<Draft | null>(null)
   const [courses] = useData(() => api.courses(), []), [list, again] = useData(() => api.facts({ q, courseId: course || undefined }), [q, course]), [n, count] = useData(() => api.counts(course || undefined), [course])
   useEvent(e => { if (e.kind === 'cards') { again(); count() } })
+  useEffect(() => { const f = open && list?.find(x => x.id === open); if (f) { setEdit(f); history.replaceState(null, '', '#/cards') } }, [open, !!list])
   if (!courses || !list || !n) return null
   const due = n.fresh + n.learning + n.review
   return (

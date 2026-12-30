@@ -6,20 +6,23 @@ import { Dialog, nextMonday, Out, Page, plural, Seg } from './ui.tsx'
 
 const LEVELS: [Level, string][] = [['new', 'New to it'], ['some', 'Know the basics'], ['strong', 'Strong background']]
 
-export function FindPage() {
-  const [subject, setSubject] = useState(''), [level, setLevel] = useState<Level>('new')
+export function FindPage({ start: first }: { start: string }) {
+  const [subject, setSubject] = useState(first), [level, setLevel] = useState<Level>('new')
   const [on] = useData(() => native.connected(), [])
-  const [past, again] = useData(() => api.searches(), [])
-  useEvent(e => { if (e.kind === 'search') again() })
+  const [past, again] = useData(() => api.searches(), []), [wishes, rewish] = useData(() => api.wishes(), [])
+  useEvent(e => { if (e.kind === 'search') again(); if (e.kind === 'ideas') rewish() })
+  const later = () => attempt(async () => { await api.wish(subject); toast(`Saved ${subject.trim()} to Want to learn`); setSubject('') })
+  const drop = (id: number, name: string) => attempt(async () => { await api.unwish(id, true); toast(`Removed ${name}`, { label: 'Undo', run: () => attempt(() => api.unwish(id, false)) }) })
   const start = () => attempt(async () => { go('search/' + await api.find(subject, level)) })
   return (
     <Page title="Find a course">
       <form className="ask" onSubmit={e => { e.preventDefault(); if (subject.trim() && on) start() }}>
         <label htmlFor="subject">What do you want to learn?</label>
         <input id="subject" autoFocus maxLength={200} placeholder="Any subject" value={subject} onChange={e => setSubject(e.target.value)} />
-        <div className="row wrap"><Seg label="Your level" value={level} onChange={setLevel} options={LEVELS} /><button className="primary" disabled={!subject.trim() || !on}>Find courses</button></div>
+        <div className="row wrap"><Seg label="Your level" value={level} onChange={setLevel} options={LEVELS} /><div className="row"><button type="button" disabled={!subject.trim()} onClick={later}>Save for later</button><button className="primary" disabled={!subject.trim() || !on}>Find courses</button></div></div>
       </form>
       {on === false && <div className="notice"><p>Choose which AI looks for courses first: Claude with an API key, or a free model on this Mac.</p><button onClick={() => go('settings')}>Open Settings</button></div>}
+      {!!wishes?.length && <section><h2>Want to learn</h2><div className="list">{wishes.map(w => <div className="line" key={w.id}><button onClick={() => { setSubject(w.subject); document.getElementById('subject')?.focus() }}><b>{w.subject}</b>{w.why && <small>{w.why}</small>}</button><button className="icon" aria-label={`Remove ${w.subject}`} title="Remove" onClick={() => drop(w.id, w.subject)}><Trash2 size={16} /></button></div>)}</div></section>}
       {!!past?.length && <section><h2>Past searches</h2><div className="list">{past.map(s => (
         <div className="line" key={s.id}><button onClick={() => go('search/' + s.id)}><b>{s.subject}</b><small>{s.state === 'running' ? 'Searching now' : s.state === 'failed' ? s.error : s.options ? plural(s.options, 'course') : 'No course found'}</small></button>
           <button className="icon" aria-label={`Remove ${s.subject}`} onClick={() => attempt(async () => { await api.forget(s.id); again() })}><Trash2 size={16} /></button></div>))}</div></section>}
@@ -45,7 +48,7 @@ export function SearchPage({ id }: { id: number }) {
   return (
     <Page title={f.subject || s.subject}>
       {f.note && <p className="lead">{f.note}</p>}
-      {!!f.before.length && <section><h2>What to know first</h2><p>Tick what you have already learned. Professor sets up a course, and spends money on it, only once everything here is ticked.</p><ul className="before ticks">{f.before.map(b => <li key={b.topic}><label><input type="checkbox" checked={!s.unmet.includes(b.topic)} onChange={e => attempt(async () => { await api.know(b.topic, e.target.checked); again() })} /><span><b>{b.topic}.</b> {b.why}</span></label><button className="link" onClick={() => retry(b.topic)}>Find a course</button></li>)}</ul></section>}
+      {!!f.before.length && <section><h2>What to know first</h2><p>Tick what you have already learned. Professor sets up a course, and spends money on it, only once everything here is ticked.</p><ul className="before ticks">{f.before.map(b => <li key={b.topic}><label><input type="checkbox" checked={!s.unmet.includes(b.topic)} onChange={e => attempt(async () => { await api.know(b.topic, e.target.checked); again() })} /><span><b>{b.topic}.</b> {b.why}{b.covered && !s.unmet.includes(b.topic) && <small> You know this from {b.covered.replace(/^The book /, '')}.</small>}</span></label><button className="link" onClick={() => retry(b.topic)}>Find a course</button></li>)}</ul></section>}
       {f.options.map((o, i) => <OptionView key={i} o={o} ready={!s.unmet.length} onTake={() => setTake(i)} />)}
       {!f.options.length && <p className="lead">There was not enough good material to build a course on this.</p>}
       {!!f.nearby.length && <section><h2>Close subjects with more material</h2><div className="row wrap">{f.nearby.map(n => <button key={n} onClick={() => retry(n)}>{n}</button>)}</div></section>}

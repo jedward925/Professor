@@ -12,7 +12,7 @@ import type { Tools } from '../core/work.ts'
 
 const tools: Tools = { pdf: async () => ({ text: '', pages: 1 }), photo: async b => b, words: async () => '' }
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
-const hit = { key: '/works/OL1W', title: 'Kites', author: 'B. Wind', year: 1998, pages: 240, cover: 7, shelf: 'Engineering and technology', topics: ['Aerodynamics'] }
+const hit = { key: '/works/OL1W', title: 'Kites', author: 'B. Wind', year: 1998, pages: 240, cover: 7, shelf: 'Engineering and technology', topics: ['Aerodynamics'], rating: 0, raters: 0 }
 let dir = '', core: Core, asked: Write[] = [], write: ((o: Write) => Promise<unknown>) | null = null
 const start = () => { core = new Core(dir, () => { if (!write) throw new Error('Connect Claude in Settings first.'); return { research: async () => ({}), write: o => { asked.push(o); return write!(o) } } as Brain }, () => {}, tools) }
 const web = (f: (u: string) => Response) => useFetch(async u => { const r = f(u); Object.defineProperty(r, 'url', { value: u }); return r })
@@ -31,9 +31,9 @@ test('library numbers decide the shelf', () => {
 })
 test('looking up a book reads the catalog, takes an ISBN, and says when it is unreachable', async () => {
   let at = ''; web(u => { at = decodeURIComponent(u); return json({ docs: [{ key: '/works/OL5W', title: ' Kites ', author_name: ['A', 'B'], first_publish_year: 1998, ddc: ['629.1'] }, { key: '/works/OL6W', title: 'No author' }, { key: '../evil', title: 'x', author_name: ['A'] }] }) })
-  expect(await lookUp('978-0-7352-1129-2')).toEqual([{ key: '/works/OL5W', title: 'Kites', author: 'A, B', year: 1998, pages: 0, cover: 0, shelf: 'Engineering and technology', topics: [] }]); expect(at).toContain('q=isbn:9780735211292')
-  web(() => json({ docs: [{ key: '/works/OL1W', title: 'Le temps', author_name: ['Reinhart, Peter.'], cover_i: 1, first_publish_year: 2004, editions: { docs: [{ title: 'Time', cover_i: 2, language: ['eng'] }] } }, { key: '/works/OL2W', title: 'time', author_name: ['Peter Reinhart'], first_publish_year: 1996, ddc: ['512.5'], subject: ['Cosmologie', 'algebra'] }] }))
-  expect(await lookUp('time')).toEqual([{ key: '/works/OL1W', title: 'Time', author: 'Peter Reinhart', year: 1996, pages: 0, cover: 2, shelf: 'Mathematics', topics: ['Algebra'] }])
+  expect(await lookUp('978-0-7352-1129-2')).toEqual([{ key: '/works/OL5W', title: 'Kites', author: 'A, B', year: 1998, pages: 0, cover: 0, shelf: 'Engineering and technology', topics: [], rating: 0, raters: 0 }]); expect(at).toContain('q=isbn:9780735211292')
+  web(() => json({ docs: [{ key: '/works/OL1W', title: 'Le temps', author_name: ['Reinhart, Peter.'], cover_i: 1, first_publish_year: 2004, editions: { docs: [{ title: 'Time', cover_i: 2, language: ['eng'] }] } }, { key: '/works/OL2W', title: 'time', author_name: ['Peter Reinhart'], ratings_average: 4.5, ratings_count: 4, first_publish_year: 1996, ddc: ['512.5'], subject: ['Cosmologie', 'algebra'] }] }))
+  expect(await lookUp('time')).toEqual([{ key: '/works/OL1W', title: 'Time', author: 'Peter Reinhart', year: 1996, pages: 0, cover: 2, shelf: 'Mathematics', topics: ['Algebra'], rating: 4.5, raters: 4 }])
   web(() => new Response('', { status: 503 })); await expect(lookUp('kites')).rejects.toThrow('could not be reached')
 })
 test('a description is cut at a sentence', () => {
@@ -71,6 +71,6 @@ test('what was learned is kept, searched and undone', async () => {
   core.api.finishBook(id, '2026-12-01'); expect(core.api.book(id).finished).toBe('2026-12-01'); expect(() => core.api.finishBook(id, 'soon')).toThrow('Choose a date')
 })
 test('an app from before books opens and keeps its data', () => {
-  core.api.setSettings({ limit: 4 }); core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table learned; drop table books; pragma user_version=3'); old.close()
+  core.api.setSettings({ limit: 4 }); core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table pages; drop table thoughts; drop table wishes; drop table ideas; drop table cleared; alter table courses drop column shelf; drop table learned; drop table books; pragma user_version=3'); old.close()
   start(); expect(core.api.books()).toEqual([]); expect(core.api.settings().limit).toBe(4)
 })
