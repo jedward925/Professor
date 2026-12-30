@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 export const V1 = `
 create table settings(key text primary key, value text not null) without rowid;
 create table searches(id integer primary key, subject text not null, level text not null, state text not null, stages text not null default '[]', error text not null default '', found text, made integer not null, dollars real not null default 0);
@@ -30,6 +30,12 @@ create table works(item_id integer primary key references items(id) on delete ca
 create table papers(item_id integer primary key references items(id) on delete cascade, body text not null, at integer not null);
 `
 
+const V4 = `
+create table books(id integer primary key, key text not null default '', title text not null, author text not null default '', year integer not null default 0, pages integer not null default 0, cover text not null default '', shelf text not null, topics text not null default '[]', about text not null default '', links text not null default '[]', by text not null default '', error text not null default '', finished text not null default '', made integer not null, trashed integer not null default 0);
+create table learned(id integer primary key, book_id integer not null references books(id) on delete cascade, html text not null, text text not null, spot text not null default '', made integer not null, trashed integer not null default 0);
+create index learned_book on learned(book_id);
+`
+
 export class Db {
   sql: DatabaseSync
   private cache = new Map<string, ReturnType<DatabaseSync['prepare']>>()
@@ -42,6 +48,7 @@ export class Db {
     if (v < 1) this.tx(() => { this.sql.exec(V1); this.sql.exec('pragma user_version=1') })
     if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
     if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
+    if (v < 4) this.tx(() => { this.sql.exec(V4); this.sql.exec('pragma user_version=4') })
   }
   private stmt(q: string) { let s = this.cache.get(q); if (!s) this.cache.set(q, s = this.sql.prepare(q)); return s }
   all<T = any>(q: string, ...p: any[]): T[] { return this.stmt(q).all(...p) as T[] }

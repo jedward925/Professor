@@ -11,7 +11,7 @@ This is an early version. It covers the whole path from finding a course to conf
 - **Builds a syllabus.** Choose a first day, your hours a week and a length. Scheduled items link to the real pages they come from. When a course publishes how it is graded, those weights are used. When it does not, the AI suggests weights and the app says so.
 - **Real material first.** When nothing real exists for a needed assignment, the syllabus marks the gap, and each course shows what share of it is real. Only for those gaps can the app write an assignment, and it is always labeled as written by AI.
 - **Answers stay shut.** The official answers appear once you turn the work in or mark it as done.
-- **Today.** What is due this week and what you still have to catch up on, across all your courses. Nothing is marked down for being late, and you can shift a whole schedule forward.
+- **Dashboard.** A card for each course with your week, progress and next lesson, beside a list of what is due this week, what you still have to catch up on, and recent grades. Nothing is marked down for being late, and you can shift a whole schedule forward.
 
 ## Studying
 
@@ -20,6 +20,12 @@ This is an early version. It covers the whole path from finding a course to conf
 - **Highlights.** Select text in a PDF to highlight it, make a card from it, or add it to your notes. On a web page you can make cards and add to notes.
 - **Flashcards.** You write the cards, as a question and answer or as a sentence with blanks. Professor brings each one back shortly before you are likely to forget it, using the [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) schedule. It does not write cards for you.
 - **Reminders.** One notification a day, at the time you choose, when something is due or a card needs review. Professor has to be running, and it can start when you log in.
+
+## Books you have read
+
+- **Add a book** by its title, author or ISBN, or by hand. The cover, author, year and description come from [Open Library](https://openlibrary.org), and the library's own shelf number decides its subject. This part is free and needs no AI.
+- **Cataloged with AI.** When an AI is connected, it checks the subject, picks topics, and links the book to related courses and books of yours. With Claude this is expected to cost about two cents a book. You can change anything it chose.
+- **What you learned.** Write as many notes as you like for each book, with the page or chapter. Search covers titles, authors, topics and your notes.
 
 ## Turning in work
 
@@ -58,7 +64,7 @@ Then move `release/mac-arm64/Professor.app` to your Applications folder, open it
 
 ## Your data
 
-Your courses are stored on your Mac. A backup is saved every day and the last 30 are kept. When you look for a course, the subject goes to the MIT course catalog, and Professor opens the course pages it finds. With Claude, the subject, your level, the list of materials, your hours a week, and any work you ask it to grade go to Anthropic. With the free model all of that stays on your Mac, and only its searches go out, to the free catalogs or to Ollama if you added a search key. PDFs you open are saved on your Mac so they open faster next time. Lectures and web pages load from their own sites, which can see your visit as in any browser. Notes, highlights and cards never leave your Mac. Keys are encrypted by macOS.
+Your courses are stored on your Mac. A backup is saved every day and the last 30 are kept. When you look for a course, the subject goes to the MIT course catalog, and Professor opens the course pages it finds. With Claude, the subject, your level, the list of materials, your hours a week, and any work you ask it to grade go to Anthropic. With the free model all of that stays on your Mac, and only its searches go out, to the free catalogs or to Ollama if you added a search key. When you look up a book, what you type goes to Open Library, and Claude receives the book's details and the titles of your other books and courses. PDFs you open are saved on your Mac so they open faster next time. Lectures and web pages load from their own sites, which can see your visit as in any browser. Notes, highlights, cards and what you write about books never leave your Mac. Keys are encrypted by macOS.
 
 ## Development
 

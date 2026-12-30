@@ -6,7 +6,7 @@ const PRICE = { in: 4, out: 20, read: 0.2, write: 5, search: 0.01 }
 type Json = Record<string, unknown>
 
 export interface Research { system: string; prompt: string; check: (urls: string[]) => Promise<string>; propose: { description: string; schema: Json }; searches: number; onSearch: (query: string) => void; signal: AbortSignal }
-export interface Write { system: string; prompt: string; schema: Json; parts?: Part[]; onLength: (chars: number) => void; signal: AbortSignal }
+export interface Write { system: string; prompt: string; schema: Json; parts?: Part[]; small?: boolean; onLength: (chars: number) => void; signal: AbortSignal }
 export type Part = { kind: 'text'; title: string; text: string } | { kind: 'pdf'; title: string; data: string; text: string } | { kind: 'image'; title: string; data: string; media: 'image/jpeg' | 'image/png' }
 export interface Meter { room(): number; start(worst: number, far: () => number): (dollars: number) => void }
 export interface Brain { research(o: Research): Promise<unknown>; write(o: Write): Promise<unknown> }
@@ -87,7 +87,7 @@ export function claude(key: string, meter: Meter, base?: string): Brain {
     },
     async write(o) {
       try {
-        const m = await turn({ system: o.system, messages: [{ role: 'user', content: [...(o.parts ?? []).flatMap(block), { type: 'text', text: o.prompt }] }], output_config: { effort: 'medium', format: { type: 'json_schema', schema: o.schema } } }, o.signal, 0.6, 0, s => s.on('text', (_, all) => o.onLength(all.length)))
+        const m = await turn({ system: o.system, messages: [{ role: 'user', content: [...(o.parts ?? []).flatMap(block), { type: 'text', text: o.prompt }] }], output_config: { effort: o.small ? 'low' : 'medium', format: { type: 'json_schema', schema: o.schema } } }, o.signal, o.small ? 0.1 : 0.6, 0, s => s.on('text', (_, all) => o.onLength(all.length)))
         return JSON.parse(m.content.map(b => b.type === 'text' ? b.text : '').join(''))
       } catch (e) { if (e instanceof SyntaxError) throw new Error('Claude sent an answer that could not be read. Try again.'); throw explain(e) }
     },

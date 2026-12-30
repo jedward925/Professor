@@ -72,7 +72,7 @@ test('files that cannot be read are refused or named', async () => {
   expect(h.notes[0]).toContain('loaf.mov'); expect(h.parts).toEqual([{ kind: 'text', title: 'log.docx', text: 'typed in Word' }])
 })
 test('courses saved by the last version open with their notes', () => {
-  core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table works; drop table papers; pragma user_version=2'); old.close()
+  core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table learned; drop table books; drop table works; drop table papers; pragma user_version=2'); old.close()
   core = new Core(dir, () => brain, () => {}, tools, () => now); expect(core.api.waiting()).toEqual([])
 })
 test('math and code survive both ways', () => {

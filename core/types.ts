@@ -25,7 +25,15 @@ export interface Week { n: number; title: string; aim: string; starts: string; i
 export interface CourseInfo { subject: string; option: Omit<Option, 'materials' | 'outline'>; before: Found['before'] }
 export interface Course { id: number; title: string; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
 export interface Share { real: number; made: number; percent: number }
-export interface CourseCard { id: number; title: string; school: string; weeks: number; week: number; done: number; total: number; next: string; share: Share }
+export interface CourseCard { id: number; title: string; school: string; weeks: number; week: number; done: number; total: number; next: string; nextId: number; starts: string; share: Share }
+
+export interface Graded { itemId: number; title: string; course: string; courseId: number; percent: number }
+
+export interface BookInput { title: string; author: string; year: number; pages: number; shelf: string; topics: string[] }
+export interface BookHit extends BookInput { key: string; cover: number }
+export interface LibBook extends Omit<BookInput, 'cover'> { id: number; cover: string; about: string; by: '' | 'library' | 'ai' | 'you'; error: string; finished: string; made: number; learned: number; busy: boolean }
+export interface BookLink { kind: 'course' | 'book'; id: number; title: string; why: string }
+export interface Learned { id: number; bookId: number; book: string; html: string; spot: string; made: number }
 
 export type Rating = 1 | 2 | 3 | 4
 export type FactKind = 'ask' | 'fill'

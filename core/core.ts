@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { Books, lookUp, thumb } from './books.ts'
 import type { Brain, Meter, Part } from './claude.ts'
 import { Db } from './db.ts'
 import { Desk, type FactInput } from './desk.ts'
@@ -9,13 +10,13 @@ import { get, mainOf, text } from './net.ts'
 import { open } from './open.ts'
 import { plan, shareOf } from './plan.ts'
 import { Works, type Tools } from './work.ts'
-import type { Course, CourseCard, CourseInfo, Found, Item, Lesson, Level, Mark, Material, Rating, Search, Week } from './types.ts'
+import type { BookHit, BookInput, Course, CourseCard, CourseInfo, Found, Graded, Item, Lesson, Level, Mark, Material, Rating, Search, Week } from './types.ts'
 
 export interface Settings { theme: 'system' | 'light' | 'dark'; hours: number; newPerDay: number; ai: 'claude' | 'local'; limit: number; known: string[]; remind: boolean; remindAt: string; reminded: string }
 const SETTINGS: Settings = { theme: 'system', hours: 6, newPerDay: 20, ai: 'claude', limit: 10, known: [], remind: true, remindAt: '18:00', reminded: '' }
-export type Event = { kind: 'work'; item: number } | { kind: 'model'; percent: number } | { kind: 'cards' } | { kind: 'search'; id: number } | { kind: 'courses' } | { kind: 'building'; search: number; option: number; weeks: number }
+export type Event = { kind: 'work'; item: number } | { kind: 'model'; percent: number } | { kind: 'cards' } | { kind: 'books' } | { kind: 'search'; id: number } | { kind: 'courses' } | { kind: 'building'; search: number; option: number; weeks: number }
 export interface Want { hours: number; weeks: number; starts: string }
-export interface Due { item: Item; course: string; courseId: number; links: { title: string; url: string }[] }
+export interface Due { item: Item; course: string; courseId: number }
 const DATE = /^\d{4}-\d\d-\d\d$/
 const local = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const shift = (iso: string, days: number) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10) }
@@ -25,8 +26,10 @@ export class Core {
   db: Db
   desk: Desk
   works: Works
+  books: Books
   readonly files: string
   private rung = new Set<number>()
+  private shut = false
   private jobs = new Map<string, AbortController>()
   private open = new Set<{ worst: number; far: () => number; record: (dollars: number) => void }>()
   readonly backups: string
@@ -38,6 +41,7 @@ export class Core {
     this.db = new Db(join(dir, 'professor.db'))
     this.desk = new Desk(this.db, now, () => this.settings().newPerDay)
     this.works = new Works(this.db, join(dir, 'work'), now, tools)
+    this.books = new Books(this.db, this.files, now)
     this.db.run(`update searches set state='failed', error='Professor was closed before this search finished.' where state='running'`)
   }
   settings(): Settings { return { ...SETTINGS, ...Object.fromEntries(this.db.all('select * from settings').filter(r => r.key in SETTINGS).map(r => [r.key, JSON.parse(r.value)])) } }
@@ -49,7 +53,7 @@ export class Core {
     for (const f of last.slice(29)) rmSync(join(this.backups, f), { force: true })
   }
   stop() { for (const j of this.jobs.values()) j.abort() }
-  close() { this.stop(); this.jobs.clear(); for (const o of this.open) o.record(o.far()); this.open.clear(); this.db.close() }
+  close() { this.shut = true; this.stop(); this.jobs.clear(); for (const o of this.open) o.record(o.far()); this.open.clear(); this.db.close() }
 
   private toSearch(r: any): Search { return { ...r, stages: JSON.parse(r.stages), found: r.found ? JSON.parse(r.found) : null } }
   private search(id: number): Search { const r = this.db.get('select * from searches where id=?', id); if (!r) throw new Error('That search no longer exists.'); return this.toSearch(r) }
@@ -122,7 +126,7 @@ export class Core {
     const today = local(this.now())
     return this.db.all('select id, title, info, starts, weeks from courses where trashed=0 order by made desc').map(r => {
       const items = this.items(r.id), weeks: Week[] = JSON.parse(r.weeks), n = weeks.filter(w => w.starts <= today).length
-      return { id: r.id, title: r.title, school: JSON.parse(r.info).option.school, weeks: weeks.length, week: n, done: items.filter(i => i.done).length, total: items.length, next: items.find(i => !i.done)?.title ?? '', share: shareOf(items) }
+      return { id: r.id, title: r.title, school: JSON.parse(r.info).option.school, weeks: weeks.length, week: n, done: items.filter(i => i.done).length, total: items.length, next: items.find(i => !i.done)?.title ?? '', nextId: items.find(i => !i.done)?.id ?? 0, starts: r.starts, share: shareOf(items) }
     })
   }
   private today(): { late: Due[]; week: Due[]; ahead: { title: string; id: number; starts: string }[] } {
@@ -130,7 +134,7 @@ export class Core {
     for (const { id } of this.db.all('select id from courses where trashed=0 order by made')) {
       const c = this.course(id)
       if (c.starts > now) { ahead.push({ title: c.title, id, starts: c.starts }); continue }
-      for (const w of c.weeks) for (const item of w.items) if (!item.done && w.starts <= now) (item.due < now ? late : week).push({ item, course: c.title, courseId: id, links: item.refs.map(x => c.materials[x]).filter(Boolean).map(m => ({ title: m.title, url: m.url })) })
+      for (const w of c.weeks) for (const item of w.items) if (!item.done && w.starts <= now) (item.due < now ? late : week).push({ item, course: c.title, courseId: id })
     }
     return { late, week, ahead }
   }
@@ -204,6 +208,26 @@ export class Core {
       if (!signal.aborted) this.works.savePaper(id, paper)
     })
   }
+  private recent(): Graded[] { return this.db.all(`select w.item_id, w.points, w.out_of, i.title, c.title course, c.id from works w join items i on i.id=w.item_id join courses c on c.id=i.course_id where w.state='graded' and w.out_of>0 and c.trashed=0 order by w.sent desc limit 5`).map(r => ({ itemId: r.item_id, title: r.title, course: r.course, courseId: r.id, percent: Math.round(r.points / r.out_of * 100) })) }
+  private addBook(b: BookHit | BookInput): { id: number; fresh: boolean } {
+    const r = this.books.add(b)
+    if (r.fresh) this.catalog(r.id, 'cover' in b ? b.cover : 0, false)
+    return r
+  }
+  private catalog(id: number, cover: number, asked: boolean) {
+    const key = `book:${id}`
+    if (this.jobs.has(key)) return
+    let brain: Brain | null = null
+    try { brain = this.brain(this.meter('Cataloging a book')) } catch (e) { if (asked) throw e }
+    const c = new AbortController(), live = () => this.jobs.get(key) === c && !c.signal.aborted
+    this.jobs.set(key, c)
+    this.tell({ kind: 'books' })
+    ;(async () => {
+      if (!asked) { await this.books.fill(id, cover, () => !this.shut); if (!this.shut) this.tell({ kind: 'books' }) }
+      if (brain && live()) await this.books.sort(brain, id, c.signal)
+    })().catch(e => { if (live()) this.books.failed(id, e instanceof Error ? e.message : String(e)) }).finally(() => { if (this.jobs.get(key) === c) { this.jobs.delete(key); this.tell({ kind: 'books' }) } })
+  }
+  private halt(id: number) { const key = `book:${id}`; this.jobs.get(key)?.abort(); this.jobs.delete(key) }
   timeUp(): { title: string; body: string } | null {
     const r = this.db.all(`select w.item_id id, w.began, w.minutes, i.title from works w join items i on i.id=w.item_id where w.state='draft' and w.began>0 and w.minutes>0`).find(r => !this.rung.has(r.id) && r.began + r.minutes * 60000 <= this.now())
     if (!r) return null
@@ -251,6 +275,19 @@ export class Core {
     dropMark: (id: number) => this.desk.dropMark(id),
     place: (url: string) => this.desk.place(url),
     setPlace: (url: string, spot: number, page?: number) => this.desk.setPlace(url, spot, page),
+    recent: () => this.recent(),
+    lookUp: (q: string) => lookUp(q),
+    thumb: (cover: number) => thumb(cover),
+    books: (q?: string) => this.books.all(q).map(b => ({ ...b, busy: this.jobs.has(`book:${b.id}`) })),
+    book: (id: number) => ({ ...this.books.one(id), busy: this.jobs.has(`book:${id}`) }),
+    addBook: (b: BookHit | BookInput) => this.addBook(b),
+    editBook: (id: number, b: BookInput) => { this.halt(id); this.books.edit(id, b); this.tell({ kind: 'books' }) },
+    sortBook: (id: number) => this.catalog(id, 0, true),
+    finishBook: (id: number, day: string) => { this.books.finish(id, day); this.tell({ kind: 'books' }) },
+    dropBook: (id: number, on: boolean) => { if (on) this.halt(id); this.books.drop(id, on); this.tell({ kind: 'books' }) },
+    learned: (q: string) => this.books.learned(q),
+    learn: (l: Parameters<Books['learn']>[0]) => { const id = this.books.learn(l); this.tell({ kind: 'books' }); return id },
+    unlearn: (id: number, on: boolean) => { this.books.unlearn(id, on); this.tell({ kind: 'books' }) },
     waiting: () => this.works.waiting(),
     begin: (id: number, minutes: number) => { this.works.begin(id, minutes); this.tell({ kind: 'work', item: id }) },
     saveWork: (id: number, html: string) => this.works.save(id, html),

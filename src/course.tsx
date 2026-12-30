@@ -59,7 +59,7 @@ function WeekView({ c, w, open, late, again }: { c: Course; w: Course['weeks'][n
   )
 }
 
-export function Row({ item: i, mats, keys = [], course, mark, again }: { item: Item; mark?: string; mats: Pick<Material, 'title' | 'url'>[]; keys?: Material[]; course?: string; again: () => void }) {
+function Row({ item: i, mats, keys = [], mark, again }: { item: Item; mark?: string; mats: Pick<Material, 'title' | 'url'>[]; keys?: Material[]; again: () => void }) {
   const check = (on: boolean) => attempt(async () => { await api.check(i.id, on); again() })
   const inside = keys.some(k => mats.some(m => m.url === k.url)), apart = keys.filter(k => !mats.some(m => m.url === k.url))
   return (
@@ -68,7 +68,7 @@ export function Row({ item: i, mats, keys = [], course, mark, again }: { item: I
       <KindIcon kind={i.kind} />
       <div>
         <span className="t"><button className="link" onClick={() => go('study/' + i.id)}>{i.title}</button>{mark && <span className="mark">{mark}</span>}</span>
-        <small>{[kindName(i.kind), time(i.minutes), i.group.toLowerCase().startsWith(kindName(i.kind).toLowerCase()) ? '' : i.group, course].filter(Boolean).join(', ')}</small>
+        <small>{[kindName(i.kind), time(i.minutes), i.group.toLowerCase().startsWith(kindName(i.kind).toLowerCase()) ? '' : i.group].filter(Boolean).join(', ')}</small>
         {mats.length > 1 && <ul className="parts">{mats.map((m, n) => <li key={m.url}><button className="link" onClick={() => go(`study/${i.id}/${n}`)}>{m.title}</button></li>)}</ul>}
         {i.made && <small className="made">No real one exists, so AI writes this one</small>}
         {!!apart.length && (i.done ? <small className="key"><KeyRound size={13} />{apart.map((k, n) => <button key={k.id} className="link" onClick={() => go(`study/${i.id}/${mats.length + n}`)}>{apart.length > 1 ? `Official answers ${n + 1}` : 'Official answers'}</button>)}</small> : <small className="key"><KeyRound size={13} />Official answers open when you finish</small>)}

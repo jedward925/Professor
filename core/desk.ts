@@ -6,9 +6,9 @@ import { dayOf, dayStart, strip } from './util.ts'
 
 const COLS = ['state', 'due_at', 'due_day', 'stability', 'difficulty', 'reps', 'lapses', 'interval', 'step', 'last_review'] as const
 const SOON = 20 * 60000
-const plain = (html: string) => strip(html.replace(/<(span|div)[^>]*\bdata-latex="([^"]*)"[^>]*>(?:<\/\1>)?/g, ' $2 '))
+export const plain = (html: string) => strip(html.replace(/<(span|div)[^>]*\bdata-latex="([^"]*)"[^>]*>(?:<\/\1>)?/g, ' $2 '))
 const tame = (html: string) => html.replace(/data-latex="([^"]*)"/g, (_, x: string) => `data-latex="${x.replace(/\}(?=\})/g, '} ').replace(/\{(?=\{)/g, '{ ').replace(/:(?=:)/g, ': ')}"`)
-const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8).map(w => `%${w.replace(/[\\%_]/g, '\\$&')}%`)
+export const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8).map(w => `%${w.replace(/[\\%_]/g, '\\$&')}%`)
 export interface FactInput { id?: number; courseId: number; itemId: number | null; kind: FactKind; front: string; back: string; quote: string; spot: string }
 
 export class Desk {
