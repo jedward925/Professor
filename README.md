@@ -16,7 +16,7 @@ This is an early version. It covers the whole path from finding a course to conf
 ## Studying
 
 - **Watch and read inside the app.** Lectures, web pages and PDFs open beside your notes. Videos and PDFs remember where you stopped.
-- **Rough notes.** Each lesson has its own note, saved as you type. Press `/` for headings, checklists, toggles, tables, callouts, pictures, code and formulas, or `@` to link a lesson, page, course or book. Drag a line by its handle to move it. In a video, `/time` links to the moment you are watching.
+- **Rough notes.** Each lesson has its own note, saved as you type. Press `/` for headings, checklists, toggles, tables, callouts, pictures, code and formulas, or `@` to link a lesson, page, course or book. Drag a line by its handle to move it. Tab and Shift-Tab indent any line or bullet, including the first. In a video, `/time` links to the moment you are watching.
 - **Highlights.** Select text in a PDF to highlight it, make a card from it, or add it to your notes. On a web page you can make cards and add to notes.
 - **Flashcards.** You write the cards, as a question and answer or as a sentence with blanks. Professor brings each one back shortly before you are likely to forget it, using the [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) schedule. It does not write cards for you.
 - **Reminders.** One notification a day, at the time you choose, when something is due or a card needs review. Professor has to be running, and it can start when you log in.

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Extension, mergeAttributes, Node, type ChainedCommands, type Range } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { DOMSerializer, type Node as PmNode } from '@tiptap/pm/model'
-import { NodeSelection, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
@@ -34,11 +34,52 @@ const Callout = Node.create({
   parseHTML: () => [{ tag: 'div[data-type="callout"]' }],
   renderHTML: ({ HTMLAttributes }) => ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout' }), 0],
 })
+const DEEP = 8, LISTS = ['bulletList', 'orderedList', 'taskList']
+const inset = (n?: PmNode | null): number => n?.attrs.indent ?? 0
+const inList = (ed: Editor) => { const { $from } = ed.state.selection; for (let d = $from.depth; d > 0; d--) if (LISTS.includes($from.node(d).type.name)) return { pos: $from.before(d), node: $from.node(d), item: $from.node(d + 1)?.type.name } ; return null }
+function shiftIn(ed: Editor, by: 1 | -1, lines: boolean): boolean {
+  const { state } = ed, l = inList(ed), set = (list: [number, PmNode][]) => { const tr = state.tr; for (const [pos, n] of list) { const to = Math.max(0, Math.min(DEEP, inset(n) + by)); if (to !== inset(n)) tr.setNodeAttribute(pos, 'indent', to) } if (tr.docChanged) ed.view.dispatch(tr.scrollIntoView()) }
+  if (ed.isActive('table')) return false
+  if (ed.isActive('codeBlock')) return by > 0 && lines ? ed.commands.insertContent('  ') : lines
+  if (l?.item) {
+    if (by > 0 ? !ed.commands.sinkListItem(l.item) : inset(l.node) > 0) set([[l.pos, l.node]])
+    else if (by < 0) ed.commands.liftListItem(l.item)
+    return true
+  }
+  const found: [number, PmNode][] = []
+  state.doc.nodesBetween(state.selection.from, state.selection.to, (n, pos) => { if (n.type.spec.attrs && 'indent' in n.attrs && !(n.type.name === 'paragraph' && !lines)) { found.push([pos, n]); return !LISTS.includes(n.type.name) } })
+  if (!lines && !found.length) return false
+  set(found)
+  return true
+}
+const Indent = Extension.create({
+  name: 'indent',
+  addGlobalAttributes: () => [{ types: ['paragraph', 'heading', ...LISTS], attributes: { indent: { default: 0, parseHTML: e => Math.max(0, Math.min(DEEP, parseInt(e.getAttribute('data-indent') ?? '') || 0)), renderHTML: a => a.indent ? { 'data-indent': a.indent } : {} } } }],
+  addProseMirrorPlugins: () => [new Plugin({
+    key: new PluginKey('indent'),
+    appendTransaction: (trs, _, state) => {
+      if (!trs.some(t => t.docChanged)) return null
+      const found: { pos: number; by: number; first: boolean; item: number }[] = []
+      state.doc.descendants((n, pos, parent, i) => { if (inset(n) && n.isTextblock && parent && /^(listItem|taskItem)$/.test(parent.type.name)) found.push({ pos, by: inset(n), first: i === 0, item: pos - 1 }) })
+      if (!found.length) return null
+      const tr = state.tr
+      for (const f of found.reverse()) {
+        tr.setNodeAttribute(f.pos, 'indent', 0)
+        if (!f.first) continue
+        const $i = tr.doc.resolve(f.item), list = $i.parent
+        if ($i.index() === 0) tr.setNodeAttribute($i.before(), 'indent', Math.min(DEEP, inset(list) + f.by))
+        else { tr.split(f.item); tr.setNodeAttribute(f.item + 1, 'indent', Math.min(DEEP, inset(list) + f.by)) }
+      }
+      return tr
+    },
+  })],
+})
+const keep = (c: ChainedCommands, ed: Editor) => { const { $from, $to } = ed.state.selection; return $from.depth === 1 && $to.depth === 1 && $from.parent.type.name === 'paragraph' ? c : c.clearNodes() }
 const level = (n: 1 | 2 | 3) => (c: ChainedCommands) => c.clearNodes().setHeading({ level: n }).run()
 export const TURN: Command[] = [
   { name: 'Text', also: 'paragraph plain', icon: Pilcrow, run: c => c.clearNodes().setParagraph().run() },
   { name: 'Heading 1', also: 'title big h1', icon: Heading1, keys: '#', run: level(1) }, { name: 'Heading 2', also: 'title medium h2', icon: Heading2, keys: '##', run: level(2) }, { name: 'Heading 3', also: 'title small h3', icon: Heading3, keys: '###', run: level(3) },
-  { name: 'Bulleted list', also: 'points unordered', icon: List, keys: '-', run: c => c.clearNodes().toggleBulletList().run() }, { name: 'Numbered list', also: 'ordered steps', icon: ListOrdered, keys: '1.', run: c => c.clearNodes().toggleOrderedList().run() }, { name: 'Checklist', also: 'todo to-do task checkbox', icon: ListChecks, keys: '[]', run: c => c.clearNodes().toggleTaskList().run() },
+  { name: 'Bulleted list', also: 'points unordered', icon: List, keys: '-', run: (c, ed) => keep(c, ed).toggleBulletList().run() }, { name: 'Numbered list', also: 'ordered steps', icon: ListOrdered, keys: '1.', run: (c, ed) => keep(c, ed).toggleOrderedList().run() }, { name: 'Checklist', also: 'todo to-do task checkbox', icon: ListChecks, keys: '[]', run: (c, ed) => keep(c, ed).toggleTaskList().run() },
   { name: 'Toggle', also: 'collapse fold details', icon: ChevronRight, run: c => c.clearNodes().setDetails().updateAttributes('details', { open: true }).run() }, { name: 'Quote', also: 'blockquote citation', icon: Quote, keys: '>', run: c => c.clearNodes().setBlockquote().run() }, { name: 'Callout', also: 'box important tip key idea', icon: Lightbulb, run: c => c.clearNodes().wrapIn('callout').run() },
   { name: 'Code', also: 'block program', icon: SquareCode, keys: '```', run: c => c.clearNodes().setCodeBlock().run() },
 ]
@@ -120,12 +161,12 @@ export function RichText({ html, onChange, placeholder = '', label, cloze, autoF
     { name: 'Today’s date', also: 'today day', icon: CalendarDays, run: c => c.insertContent(new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + ' ').run() }]
   const ed = useEditor({
     extensions: useMemo(() => [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, isAllowedUri: u => /^(https?:|#\/)/i.test(u) }, dropcursor: { width: 3, class: 'dropline' } }), Highlight, Callout, TaskList, TaskItem.configure({ nested: true }), TableKit.configure({ table: { resizable: false } }), Image, Details.configure({ persist: true, openWithoutDelay: true }), DetailsSummary, DetailsContent,
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, isAllowedUri: u => /^(https?:|#\/)/i.test(u) }, dropcursor: { width: 3, class: 'dropline' } }), Highlight, Callout, Indent, TaskList, TaskItem.configure({ nested: true }), TableKit.configure({ table: { resizable: false } }), Image, Details.configure({ persist: true, openWithoutDelay: true }), DetailsSummary, DetailsContent,
       Placeholder.configure({ includeChildren: true, placeholder: ({ editor, node, pos }) => { if (node.type.name === 'heading') return `Heading ${node.attrs.level}`; if (node.type.name === 'detailsSummary') return 'Toggle'; if (editor.isEmpty) return placeholder; return blocks && node.type.name === 'paragraph' && /^(doc|callout|detailsContent)$/.test(editor.state.doc.resolve(pos).parent.type.name) ? 'Press / for commands' : '' } }),
       InlineMath.configure({ katexOptions: { throwOnError: false }, onClick: (n, pos) => setMath({ latex: n.attrs.latex, block: false, pos }) }), BlockMath.configure({ katexOptions: { throwOnError: false }, onClick: (n, pos) => setMath({ latex: n.attrs.latex, block: true, pos }) }),
       Extension.create({
         name: 'menus', priority: 1000,
-        addKeyboardShortcuts() { return { Enter: () => leave(this.editor), 'Mod-d': () => double(this.editor), 'Mod-Shift-ArrowUp': () => shiftBlock(this.editor, -1), 'Mod-Shift-ArrowDown': () => shiftBlock(this.editor, 1) } },
+        addKeyboardShortcuts() { return { Enter: () => leave(this.editor), Tab: () => keys.current ? false : shiftIn(this.editor, 1, !!(blocks || bar)), 'Shift-Tab': () => shiftIn(this.editor, -1, !!(blocks || bar)), Backspace: () => { const { selection: s } = this.editor.state, n = s.$from.parent; return s.empty && !s.$from.parentOffset && inset(n) > 0 && !inList(this.editor) && shiftIn(this.editor, -1, true) }, 'Mod-d': () => double(this.editor), 'Mod-Shift-ArrowUp': () => shiftBlock(this.editor, -1), 'Mod-Shift-ArrowDown': () => shiftBlock(this.editor, 1) } },
         addProseMirrorPlugins() {
           const render = (kind: '/' | '@') => () => ({ onStart: (props: SuggestionProps) => setPop({ kind, props }), onUpdate: (props: SuggestionProps) => setPop({ kind, props }), onExit: () => setPop(null), onKeyDown: ({ event }: { event: KeyboardEvent }) => event.key !== 'Escape' && !!keys.current?.(event) })
           const plain = ({ state, range }: { state: Editor['state']; range: Range }) => { const p = state.doc.resolve(range.from).parent.type; return !p.spec.code }
@@ -218,7 +259,7 @@ function Popup({ label, list, at, root, keys, split, onClose, grab, children }: 
 }
 
 function Float({ ed, root, onMath, onCard, cloze, onHide }: { ed: Editor; root: React.RefObject<HTMLDivElement | null>; onMath: () => void; onCard?: (text: string) => void; cloze?: boolean; onHide: () => void }) {
-  const s = useEditorState({ editor: ed, selector: ({ editor: e }) => ({ on: e.isFocused && !e.state.selection.empty && e.state.selection instanceof TextSelection && !e.isActive('codeBlock') && !!e.state.doc.textBetween(e.state.selection.from, e.state.selection.to).trim(), from: e.state.selection.from, to: e.state.selection.to, b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), s: e.isActive('strike'), c: e.isActive('code'), h: e.isActive('highlight'), a: e.getAttributes('link').href as string | undefined }) })
+  const s = useEditorState({ editor: ed, selector: ({ editor: e }) => ({ on: e.isFocused && !e.state.selection.empty && e.state.selection instanceof TextSelection && !e.isActive('codeBlock') && !!e.state.doc.textBetween(e.state.selection.from, e.state.selection.to).trim(), from: e.state.selection.from, to: e.state.selection.to, b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), s: e.isActive('strike'), c: e.isActive('code'), h: e.isActive('highlight'), l: e.isActive('bulletList'), a: e.getAttributes('link').href as string | undefined }) })
   const [down, setDown] = useState(false), [url, setUrl] = useState<string | null>(null), box = useRef<HTMLDivElement>(null), on = (s.on || url !== null) && !down
   useEffect(() => { const d = (e: MouseEvent) => { if (!box.current?.contains(e.target as globalThis.Node)) { setDown(true); setUrl(null) } }, u = () => setTimeout(() => setDown(false)); addEventListener('mousedown', d); addEventListener('mouseup', u); return () => { removeEventListener('mousedown', d); removeEventListener('mouseup', u) } }, [])
   useEffect(() => { const f = () => { if (ed.isFocused && !ed.state.selection.empty) setUrl(ed.getAttributes('link').href ?? '') }; addEventListener('professor-link', f); return () => removeEventListener('professor-link', f) }, [ed])
@@ -226,9 +267,15 @@ function Float({ ed, root, onMath, onCard, cloze, onHide }: { ed: Editor; root: 
   useLayoutEffect(() => {
     const b = box.current
     if (!b || !on) return
-    const x = ed.view.coordsAtPos(s.from), y = ed.view.coordsAtPos(s.to), e = edge(root)
+    const set = () => {
+    const x = ed.view.coordsAtPos(s.from), y = ed.view.coordsAtPos(s.to), e = edge(root), p = ed.view.dom.closest('.paper, .sheet-page, main')?.getBoundingClientRect()
+    b.style.visibility = p && (y.bottom < p.top || x.top > p.bottom) ? 'hidden' : ''
     b.style.left = `${Math.max(e.left, Math.min((x.top === y.top ? (x.left + y.left) / 2 : x.left) - b.offsetWidth / 2, e.right - b.offsetWidth))}px`
     b.style.top = `${x.top - b.offsetHeight - 8 > 50 ? x.top - b.offsetHeight - 8 : y.bottom + 8}px`
+    }
+    set()
+    addEventListener('scroll', set, true)
+    return () => removeEventListener('scroll', set, true)
   })
   if (!on) return null
   const c = () => ed.chain().focus(), B = (active: boolean, name: string, run: () => void, I: LucideIcon) => <button type="button" className="tool" tabIndex={-1} aria-label={name} title={name} aria-pressed={active} onMouseDown={e => e.preventDefault()} onClick={run}><I size={15} /></button>
@@ -236,8 +283,8 @@ function Float({ ed, root, onMath, onCard, cloze, onHide }: { ed: Editor; root: 
   return (
     <div className="float" ref={box} role="toolbar" aria-label="Selected text" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setUrl(null); onHide(); ed.view.focus() } }}>
       {url !== null ? <form className="row" onSubmit={e => { e.preventDefault(); e.stopPropagation(); setLink() }}><input autoFocus aria-label="Link address" placeholder="Paste a link" value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setLink() } }} /><button type="button" onClick={setLink}>{url.trim() ? 'Link' : 'Remove'}</button></form> : <>
-        {B(s.b, 'Bold', () => c().toggleBold().run(), Bold)}{B(s.i, 'Italic', () => c().toggleItalic().run(), Italic)}{B(s.u, 'Underline', () => c().toggleUnderline().run(), Underline)}{B(s.s, 'Strike through', () => c().toggleStrike().run(), Strikethrough)}{B(s.c, 'Code text', () => c().toggleCode().run(), Code)}{B(s.h, 'Highlight', () => c().toggleHighlight().run(), Highlighter)}{B(!!s.a, 'Link (⌘K)', () => setUrl(s.a ?? ''), Link2)}{!cloze && B(false, 'Turn into a formula', onMath, Sigma)}
-        {onCard && <button type="button" className="tool text" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => onCard(ed.state.doc.textBetween(s.from, s.to, '\n'))}><Layers size={14} />Make a card</button>}</>}
+        {B(s.b, 'Bold', () => c().toggleBold().run(), Bold)}{B(s.i, 'Italic', () => c().toggleItalic().run(), Italic)}{B(s.u, 'Underline', () => c().toggleUnderline().run(), Underline)}{B(s.s, 'Strike through', () => c().toggleStrike().run(), Strikethrough)}{B(s.c, 'Code text', () => c().toggleCode().run(), Code)}{B(s.h, 'Highlight', () => c().toggleHighlight().run(), Highlighter)}{!cloze && B(s.l, 'Bulleted list', () => c().toggleBulletList().run(), List)}{B(!!s.a, 'Link (⌘K)', () => setUrl(s.a ?? ''), Link2)}{!cloze && B(false, 'Turn into a formula', onMath, Sigma)}
+        {onCard && <button type="button" className="tool text" tabIndex={-1} onMouseDown={e => e.preventDefault()} aria-label="Make a card" title="Make a card" onClick={() => onCard(ed.state.doc.textBetween(s.from, s.to, '\n'))}><Layers size={14} />Card</button>}</>}
     </div>
   )
 }
