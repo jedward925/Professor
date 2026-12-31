@@ -4,6 +4,10 @@ import type { AddressInfo } from 'node:net'
 const link = (l: string, n: number, dir = '/kites/') => `<li><a href="${dir}${l}${n}.pdf">${l === 'hw' ? 'Homework' : l === 'sol' ? 'Homework' : 'Reading'} ${n}${l === 'sol' ? ' Solutions' : ''}</a></li>`
 export const WEB: Record<string, string> = {
   'https://kites.example.edu/kites/': `<html><title>The Physics of Kites</title><body><main><h1>The Physics of Kites</h1><p>Grading: homework 60%, final exam 40%.</p><ul>${[1, 2, 3].map(n => `<li><a href="https://www.youtube.com/watch?v=kitelectur${n}">Lecture ${n}: Lift ${n}</a></li>${n === 2 ? '<li><a href="/kites/chapter2">Reading 2</a></li>' : link('reading', n)}${link('hw', n)}${link('sol', n)}`).join('')}<li><a href="/kites/final.pdf">Final Exam</a></li><li><a href="/kites/final-solutions.pdf">Final Exam Solutions</a></li></ul></main></body></html>`,
+  'https://www.youtube.com/watch?v=kitestory01': `<html><title>The Man Who Flew a Kite - YouTube</title><script>var x={"videoDetails":{"videoId":"kitestory01","title":"The Man Who Flew a Kite","lengthSeconds":"1260","shortDescription":"How lift was \\"found\\"","author":"Wind Stories"}}</script></html>`,
+  'https://www.youtube.com/watch?v=kitestory02': `<html><script>var x={"videoDetails":{"title":"The Tail Problem","lengthSeconds":"840","shortDescription":"","author":"Wind Stories"}}</script></html>`,
+  'https://history.example.org/lift': `<html><head><title>The long argument over lift | Example History</title><meta property="og:title" content="The long argument over lift"></head><body style="font:18px Georgia;margin:40px"><article><h1>The long argument over lift</h1><p>${'For a century nobody agreed on why wings work. '.repeat(60)}</p></article></body></html>`,
+  'https://history.example.org/tails': `<html><title>Why kites have tails</title><body><p>Short.</p></body></html>`,
   'https://oyc.yale.edu/courses': '<html><title>Courses</title><a href="/astronomy/astr-160">Astrophysics</a></html>',
 }
 const film = `<html><title>Film</title><body style="margin:0;background:#123;color:#fff"><p>Film</p><video></video><script>const v=document.querySelector('video');let t=+new URL(ORIGINAL).searchParams.get('start');Object.defineProperty(v,'duration',{value:3000});Object.defineProperty(v,'currentTime',{get:()=>t,set:x=>{t=x}});v.play=()=>Promise.resolve()</script></body></html>`
@@ -19,6 +23,8 @@ export function pdf(name: string, pages = 3) {
   return out + `xref\n0 ${objs.length}\n0000000000 65535 f \n${at.slice(1).map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size ${objs.length}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`
 }
 const PROPOSAL = { subject: 'Kites', verdict: 'solid', note: 'One complete course exists.', before: [{ topic: 'High school physics', why: 'The course uses forces from the first week.' }], nearby: [], options: [{ title: 'The Physics of Kites', school: 'Example University', teacher: 'A. Flyer', year: '2020', basis: 'full', level: 'Introductory', why: 'It has lectures, homework and a final, all with answers.', missing: ['A midterm'], weeks: 3, sources: [{ url: 'https://kites.example.edu/kites/', title: 'The Physics of Kites', publisher: 'Example University', role: 'main', cost: 'free', use: 'Everything' }, { url: 'https://gone.example.edu/', title: 'Gone', publisher: 'Nobody', role: 'video', cost: 'free', use: 'Nothing' }], books: [{ title: 'Kites', author: 'B. Wind', cost: 'paid', url: '' }] }] }
+
+const STORIES = { weeks: [{ week: 1, picks: [{ url: 'https://youtu.be/kitestory01', title: 'x', by: 'x', why: 'It follows the first person to measure lift, the idea behind Lecture 1.' }, { url: 'https://history.example.org/lift', title: 'x', by: 'Example History', why: 'It tells how two camps fought over the cause of lift.' }, { url: 'https://history.example.org/gone', title: 'Gone story', by: 'x', why: '' }, { url: 'https://history.example.org/tails', title: 'x', by: 'Example History', why: 'It explains where the tail came from.' }] }, { week: 2, picks: [{ url: 'https://www.youtube.com/watch?v=kitestory02', title: 'x', by: 'x', why: 'It shows how the tail was worked out.' }, { url: 'https://www.youtube.com/watch?v=kitestory01', title: 'Again', by: 'x', why: '' }] }, { week: 9, picks: [] }] }
 
 const flat = (c: any): string => typeof c === 'string' ? c : c.map((b: any) => b.type === 'text' ? b.text : `[${b.type}]`).join('\n')
 const graded = (t: string) => ({ rows: [{ label: '1', question: 'What gives a kite lift?', yours: 'Turning moving air', official: 'The kite turns moving air downward', check: 'Same idea.', verdict: 'full', points: 10, outOf: 10, why: '' }, { label: '2', question: 'Find the lift at \\(v = 4\\)', yours: '\\(L = 8\\)', official: '\\(L = 16\\)', check: 'The speed was not squared.', verdict: 'part', points: 6, outOf: 10, why: 'The speed has to be squared.' }], unread: '', summary: 'You have the idea of lift. Work on the lift formula.', review: [...t.matchAll(/^(\d+) \| Lecture 1$/gm)].map(m => +m[1]) })
@@ -73,9 +79,10 @@ export async function start() {
         if (b.output_config?.format) return say([{ type: 'text', text: JSON.stringify(reply(b.output_config.format.schema.properties, flat(b.messages[0].content))) }], 'end_turn')
         if (/refuse me/.test(subject)) return say([{ type: 'text', text: '' }], 'refusal')
         const turns = b.messages.length
+        const extra = b.tools?.some((t: any) => t.input_schema?.properties?.weeks)
         if (turns === 1) return say([{ type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'kite physics course' } }, { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', content: [] }], 'pause_turn')
-        if (turns === 2) return say([{ type: 'tool_use', id: 'toolu_1', name: 'check_pages', input: { urls: ['https://kites.example.edu/kites/', 'https://gone.example.edu/'] } }], 'tool_use')
-        say([{ type: 'tool_use', id: 'toolu_2', name: 'propose', input: PROPOSAL }], 'tool_use')
+        if (turns === 2) return say([{ type: 'tool_use', id: 'toolu_1', name: 'check_pages', input: { urls: extra ? ['https://youtu.be/kitestory01', 'https://history.example.org/lift', 'https://history.example.org/gone'] : ['https://kites.example.edu/kites/', 'https://gone.example.edu/'] } }], 'tool_use')
+        say([{ type: 'tool_use', id: 'toolu_2', name: 'propose', input: extra ? STORIES : PROPOSAL }], 'tool_use')
       }, /slow/.test(subject) ? 4000 : 150)
     })
   })

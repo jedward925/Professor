@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 export const V1 = `
 create table settings(key text primary key, value text not null) without rowid;
 create table searches(id integer primary key, subject text not null, level text not null, state text not null, stages text not null default '[]', error text not null default '', found text, made integer not null, dollars real not null default 0);
@@ -48,6 +48,11 @@ alter table books add column raters integer not null default 0;
 alter table courses add column shelf text not null default '';
 `
 
+const V6 = `
+alter table items add column extra integer not null default 0;
+create table extras(course_id integer primary key references courses(id) on delete cascade, error text not null default '', at integer not null);
+`
+
 export class Db {
   sql: DatabaseSync
   private cache = new Map<string, ReturnType<DatabaseSync['prepare']>>()
@@ -62,6 +67,7 @@ export class Db {
     if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
     if (v < 4) this.tx(() => { this.sql.exec(V4); this.sql.exec('pragma user_version=4') })
     if (v < 5) this.tx(() => { this.sql.exec(V5); this.sql.exec('pragma user_version=5') })
+    if (v < 6) this.tx(() => { this.sql.exec(V6); this.sql.exec('pragma user_version=6') })
   }
   private stmt(q: string) { let s = this.cache.get(q); if (!s) this.cache.set(q, s = this.sql.prepare(q)); return s }
   all<T = any>(q: string, ...p: any[]): T[] { return this.stmt(q).all(...p) as T[] }

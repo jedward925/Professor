@@ -142,6 +142,8 @@ async function site(g: Get, first: Page, signal?: AbortSignal): Promise<Look> {
   return done(first.url, home, out, text(mainOf(first.html)).slice(0, 4500) + '\n' + texts.join('\n'))
 }
 
+export const GATED = /^(notice|log ?in|sign in|access denied|just a moment|attention required|are you a robot|security check)\b/i
+export const GONE = /\b(page not found|404 not found|error 404|page (?:you requested )?(?:could not|cannot) be found)\b/i
 const cache = new Map<string, { at: number; look: Promise<Look> }>()
 export function look(raw: string, signal?: AbortSignal, g: Get = get): Promise<Look> {
   const url = safeUrl(raw)
@@ -163,8 +165,8 @@ export function look(raw: string, signal?: AbortSignal, g: Get = get): Promise<L
     if (list) { const l = playlist(p); return l ?? { ...dead, url, state: /playlist does not exist|"alertRenderer"/i.test(p.html) ? 'dead' : 'blocked' } }
     if (/youtube\.com$|youtu\.be$/.test(u.hostname)) { const t = titleOf(p.html).replace(/ - YouTube$/, ''); return t && t !== '- YouTube' ? { ...dead, url, state: 'open', title: t, materials: [{ kind: 'video', title: tidy(t), url, keyed: false }] } : dead }
     if (!p.html) return { ...dead, url: p.url, state: 'open', title: fileName(p.url), materials: [{ ...kindOf(fileName(p.url), p.url), title: tidy(fileName(p.url)), url: p.url }] }
-    if (/^(notice|log ?in|sign in|access denied|just a moment|attention required|are you a robot|security check)\b/i.test(titleOf(p.html))) return { ...dead, url, state: 'blocked' }
-    if (/\b(page not found|404 not found|error 404|page (?:you requested )?(?:could not|cannot) be found)\b/i.test(titleOf(p.html))) return dead
+    if (GATED.test(titleOf(p.html))) return { ...dead, url, state: 'blocked' }
+    if (GONE.test(titleOf(p.html))) return dead
     const s = await site(g, p, signal)
     if (!s.materials.length || PLACES.test(u.hostname) && s.materials.length < 3) s.materials.unshift({ kind: 'page', title: tidy(s.title) || u.hostname, url: p.url, keyed: false })
     return s

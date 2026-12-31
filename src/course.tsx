@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CornerDownRight, KeyRound, NotebookPen } from 'lucide-react'
+import { ChevronRight, Clapperboard, CornerDownRight, KeyRound, LoaderCircle, NotebookPen, X } from 'lucide-react'
 import { SHELVES } from '../core/shelves.ts'
-import type { Course, CourseCard, Item, Material } from '../core/types.ts'
-import { api, attempt, go, toast, useData, useEvent } from './api.ts'
+import type { Course, CourseCard, Extra, Item, Material } from '../core/types.ts'
+import { api, attempt, go, native, toast, useData, useEvent } from './api.ts'
 import { Next } from './ideas.tsx'
 import { date, Dialog, isoOf, KindIcon, kindName, nextMonday, Out, Page, plural, time } from './ui.tsx'
 
@@ -27,7 +27,8 @@ function CourseList({ list }: { list: CourseCard[] }) {
 
 export function CoursePage({ id }: { id: number }) {
   const [c, again, error] = useData(() => api.course(id), [id])
-  const [move, setMove] = useState(false), [drop, setDrop] = useState(false)
+  const [move, setMove] = useState(false), [drop, setDrop] = useState(false), [more, setMore] = useState(false), was = useRef(false)
+  useEffect(() => { if (!c) return; const got = Object.keys(c.extras).length; if (was.current && !c.extra.busy && !c.extra.error && got) toast(`${plural(got, 'week')} ${got === 1 ? 'has' : 'have'} supplements. Open a week in the schedule to see them.`); was.current = c.extra.busy }, [c?.extra.busy])
   useEffect(() => { if (c?.finished) document.querySelector('main')?.scrollTo(0, 0) }, [c?.finished])
   useEvent(e => { if (e.kind === 'courses') again() })
   if (error) return <Page title="Course"><p className="quiet">{error}</p></Page>
@@ -37,8 +38,9 @@ export function CoursePage({ id }: { id: number }) {
   const now = c.weeks.find(w => w.items.some(i => !i.done))?.n ?? 0
   const quit = () => attempt(async () => { await api.drop(id, true); go('courses'); toast(`Left ${c.title}`, { label: 'Undo', run: () => attempt(async () => { await api.drop(id, false); go('course/' + id) }) }) })
   return (
-    <Page title={c.title} side={<div className="row"><button onClick={() => go(`notebook/${id}/${now || c.weeks[0].n}`)}><NotebookPen size={15} />Notebook</button>{done < items.length && <button onClick={() => setMove(true)}>Shift my schedule</button>}<button onClick={() => setDrop(true)}>Leave course</button></div>}>
+    <Page title={c.title} side={<div className="row"><button onClick={() => go(`notebook/${id}/${now || c.weeks[0].n}`)}><NotebookPen size={15} />Notebook</button><button disabled={c.extra.busy} onClick={() => setMore(true)}><Clapperboard size={15} />Supplements</button>{done < items.length && <button onClick={() => setMove(true)}>Shift my schedule</button>}<button onClick={() => setDrop(true)}>Leave course</button></div>}>
       <div className="row wrap"><p className="quiet">{[c.info.option.school, c.info.option.teacher, c.info.option.year].filter(Boolean).join(', ')}</p><label className="row quiet">Subject<select value={c.shelf} onChange={e => attempt(async () => { await api.shelveCourse(id, e.target.value); again() })}>{!c.shelf && <option value="">Not sorted yet</option>}{SHELVES.map(s => <option key={s}>{s}</option>)}</select></label></div>
+      {c.extra.busy ? <div className="row" role="status"><LoaderCircle size={16} className="spin" /><span className="clip">Finding supplements. {c.extra.stage}</span><button onClick={() => api.stopSupplement(id)}>Stop</button></div> : c.extra.error && <p className="quiet" role="status">Supplements: {c.extra.error}</p>}
       {c.finished && <><div className="notice"><p><b>You finished this course on {date(c.finished)}.</b> {c.standing.score === null ? '' : `Your grade is ${Math.round(c.standing.score)}%. `}{[c.rough ? plural(c.rough, 'lesson') + ' with notes' : '', c.cards ? plural(c.cards, 'card') : ''].filter(Boolean).join(' and ')}{c.rough || c.cards ? ' stay here with it.' : ''}</p></div><Next of={'course:' + id} title="Where to go next" button="Suggest courses and books" /></>}
       <div className="facts">
         <div><b>{done} of {items.length}</b><span>done</span><progress value={done} max={items.length} aria-label="Progress" /></div>
@@ -51,6 +53,7 @@ export function CoursePage({ id }: { id: number }) {
       <section className="weeks"><h2>Schedule</h2>{c.weeks.map(w => <WeekView key={w.n} c={c} w={w} open={w.n === now} late={w.items.some(i => !i.done && i.due < today)} again={again} />)}</section>
       <Sources c={c} />
       {!c.finished && <Next of={'course:' + id} title="Beyond this course" button="Suggest courses and books" />}
+      {more && <Supplements c={c} onClose={() => setMore(false)} />}
       {move && <Move c={c} onClose={() => setMove(false)} again={again} />}
       {drop && <Dialog title="Leave this course?" onClose={() => setDrop(false)} footer={<><button onClick={() => setDrop(false)}>Cancel</button><button className="danger" onClick={quit}>Leave course</button></>}><p>{c.title} and your progress in it will be taken off your list.</p></Dialog>}
     </Page>
@@ -67,7 +70,27 @@ function WeekView({ c, w, open, late, again }: { c: Course; w: Course['weeks'][n
       <summary><ChevronRight size={17} /><span className="n">Week {w.n}</span><b>{w.title}</b><small>{left ? `${late ? 'Was due' : 'Due'} ${date(w.items.find(i => !i.done)!.due)}` : w.items.length ? 'Done' : 'Nothing this week'}</small></summary>
       {w.aim && <p className="quiet">{w.aim}</p>}
       <ul className="items">{w.items.map(i => <Row key={i.id} item={i} mark={standing(c.scores[i.id])} weeks={c.weeks} mats={i.refs.map(r => c.materials[r]).filter(Boolean)} keys={i.keys.map(r => c.materials[r]).filter(Boolean)} again={again} />)}</ul>
+      {!!c.extras[w.n] && <Extras list={c.extras[w.n]} />}
     </details>
+  )
+}
+
+function Extras({ list }: { list: Extra[] }) {
+  const drop = (x: Extra) => attempt(async () => { await api.dropExtra(x.id, true); toast(`Removed ${x.title}`, { label: 'Undo', run: () => attempt(() => api.dropExtra(x.id, false)) }) })
+  return <div className="extras"><h3>Supplements</h3><ul>{list.map(x => <li key={x.id}><KindIcon kind={x.kind} /><div><button className="link" onClick={() => go('study/' + x.id)}>{x.title}</button><small>{[x.by, x.minutes ? time(x.minutes) : '', x.done ? 'Done' : ''].filter(Boolean).join(', ')}</small>{x.why && <p>{x.why}</p>}</div><button className="icon" aria-label={`Remove ${x.title}`} title="Remove" onClick={() => drop(x)}><X size={15} /></button></li>)}</ul></div>
+}
+
+function Supplements({ c, onClose }: { c: Course; onClose: () => void }) {
+  const [ai] = useData(() => native.ai(), []), { bare } = c.extra, some = Object.keys(c.extras).length > 0
+  if (!ai) return null
+  const find = () => attempt(async () => { await api.supplement(c.id); onClose() })
+  return (
+    <Dialog title="Supplements" onClose={onClose} footer={bare.length ? <><button onClick={onClose}>Cancel</button><button className="primary" disabled={!ai.ready} onClick={find}>{some ? 'Look again' : 'Find supplements'}</button></> : <button onClick={onClose}>Close</button>}>
+      {bare.length ? <><p>{some ? `${bare.length === 1 ? 'Week' : 'Weeks'} ${new Intl.ListFormat('en').format(bare.map(String))} ${bare.length === 1 ? 'has' : 'have'} no supplements. Professor can search again for ${bare.length === 1 ? 'that week' : 'those weeks'}.` : 'Professor searches for real videos and articles that tell the story behind each week: who worked it out, what went wrong, and how it finally made sense.'}</p>
+        <p>They are optional and do not count toward your hours, progress or grade.</p>
+        {!ai.ready ? <p className="quiet">Connect an AI in Settings first.</p> : ai.use === 'claude' ? <p className="quiet">{some ? 'With Claude this is expected to cost up to 75 cents, and less for fewer weeks.' : 'With Claude this is expected to cost 20 to 75 cents for the whole course.'}</p> : !ai.search && <p className="quiet">The free model searches only course catalogs, so it will find few supplements unless you add a search key in Settings.</p>}</>
+        : <p>Every week has supplements. Open a week in the schedule to see them. When you remove one, the next best takes its place if there is one.</p>}
+    </Dialog>
   )
 }
 

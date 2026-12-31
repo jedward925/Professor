@@ -5,7 +5,8 @@ export const MODEL = 'claude-opus-5-6'
 const PRICE = { in: 4, out: 20, read: 0.2, write: 5, search: 0.01 }
 type Json = Record<string, unknown>
 
-export interface Research { system: string; prompt: string; check: (urls: string[]) => Promise<string>; propose: { description: string; schema: Json }; searches: number; onSearch: (query: string) => void; signal: AbortSignal }
+export const COUNTS = 'Open up to 8 web pages and list the lectures, readings, homework, answer keys and exams actually found on each. Give the main page of a course, a textbook, or a YouTube playlist.'
+export interface Research { system: string; about?: string; prompt: string; check: (urls: string[]) => Promise<string>; propose: { description: string; schema: Json }; searches: number; onSearch: (query: string) => void; signal: AbortSignal }
 export interface Write { system: string; prompt: string; schema: Json; parts?: Part[]; small?: boolean; least?: number; onLength: (chars: number) => void; signal: AbortSignal }
 export type Part = { kind: 'text'; title: string; text: string } | { kind: 'pdf'; title: string; data: string; text: string } | { kind: 'image'; title: string; data: string; media: 'image/jpeg' | 'image/png' }
 export interface Meter { room(): number; start(worst: number, far: () => number): (dollars: number) => void }
@@ -62,7 +63,7 @@ export function claude(key: string, meter: Meter, base?: string): Brain {
     async research(o) {
       const tools: Anthropic.Beta.Messages.BetaToolUnion[] = [
         { type: 'web_search_20260318', name: 'web_search', max_uses: o.searches, allowed_callers: ['direct'] },
-        { name: 'check_pages', description: 'Open up to 8 web pages and list the lectures, readings, homework, answer keys and exams actually found on each. Give the main page of a course, a textbook, or a YouTube playlist.', strict: true, input_schema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'], additionalProperties: false } },
+        { name: 'check_pages', description: o.about ?? COUNTS, strict: true, input_schema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'], additionalProperties: false } },
         { name: 'propose', description: o.propose.description, strict: true, input_schema: o.propose.schema as Anthropic.Beta.Messages.BetaTool.InputSchema },
       ]
       const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [{ role: 'user', content: o.prompt }]

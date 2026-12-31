@@ -43,7 +43,7 @@ function apart(p: { x: number; y: number }[]): boolean {
 }
 
 export function atlas(db: Db): Atlas {
-  const courses = db.all('select c.id, c.title, c.shelf, (select count(*) from items where course_id=c.id) n, (select count(*) from items where course_id=c.id and done>0) done from courses c where c.trashed=0 order by c.id'), books = db.all('select id, title, shelf, state, links from books where trashed=0 order by id')
+  const courses = db.all('select c.id, c.title, c.shelf, (select count(*) from items where course_id=c.id and extra=0) n, (select count(*) from items where course_id=c.id and extra=0 and done>0) done from courses c where c.trashed=0 order by c.id'), books = db.all('select id, title, shelf, state, links from books where trashed=0 order by id')
   const shelf = (s: string) => s || 'General', found: Omit<Dot, 'x' | 'y'>[] = [...courses.map(c => ({ key: 'course:' + c.id, kind: 'course' as const, id: c.id, title: c.title, shelf: shelf(c.shelf), note: c.n && c.done === c.n ? 'Finished' : 'Taking now' })), ...books.map(b => ({ key: 'book:' + b.id, kind: 'book' as const, id: b.id, title: b.title, shelf: shelf(b.shelf), note: b.state === 'read' ? 'Read' : b.state === 'reading' ? 'Reading now' : 'Want to read' }))]
   const learned = found.filter(d => d.note !== 'Want to read'), shelves = [...new Set(found.map(d => d.shelf))].sort(), known = new Set(learned.map(d => d.shelf)), keys = new Set(found.map(d => d.key)), ties = new Map<string, Tie>()
   const tie = (a: string, b: string, why: string, own: boolean) => { if (a === b || !keys.has(a) || !keys.has(b)) return; const k = [a, b].sort().join('|'), t = ties.get(k); if (!t) ties.set(k, { a, b, why, own }); else if (own) t.own = true }

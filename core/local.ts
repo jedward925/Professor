@@ -1,4 +1,4 @@
-import type { Brain, Part } from './claude.ts'
+import { COUNTS, type Brain, type Part } from './claude.ts'
 import { flat, get, type Get } from './net.ts'
 import { catalog, shelves } from './sources.ts'
 
@@ -78,7 +78,7 @@ export function local(f: Fetch, search: (q: string) => Promise<string>, host = H
   }
   return {
     async research(o) {
-      const tools = [tool('web_search', 'Search for courses, textbooks and guides. Returns titles and addresses.', { query: { type: 'string' } }), tool('check_pages', 'Open up to 8 web pages and list the lectures, readings, homework, answer keys and exams actually found on each. Give the main page of a course, a textbook, or a YouTube playlist.', { urls: { type: 'array', items: { type: 'string' } } })]
+      const tools = [tool('web_search', 'Search for courses, textbooks and guides. Returns titles and addresses.', { query: { type: 'string' } }), tool('check_pages', o.about ?? COUNTS, { urls: { type: 'array', items: { type: 'string' } } })]
       const messages: Message[] = [{ role: 'system', content: o.system + '\n\nIn this run there is no propose tool. When your research is finished, reply with the single word READY and you will be asked for the result.' }, { role: 'user', content: o.prompt }]
       let left = o.searches, checked = 0, nudged = false
       for (let i = 0; i < 18; i++) {

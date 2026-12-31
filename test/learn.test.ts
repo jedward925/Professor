@@ -117,7 +117,7 @@ test('notes turn into ordinary text files, and only changed ones are written', (
 })
 test('an app from before the notebook opens with its books on the read list', () => {
   core.api.addBook({ title: 'Old', author: '', year: 0, pages: 0, shelf: 'General', topics: [] }); core.close(); const old = new DatabaseSync(join(dir, 'professor.db'))
-  old.exec('drop table pages; drop table thoughts; drop table wishes; drop table ideas; drop table cleared; alter table courses drop column shelf; alter table books drop column state; alter table books drop column rating; alter table books drop column raters; pragma user_version=4'); old.close()
+  old.exec('drop table extras; alter table items drop column extra; drop table pages; drop table thoughts; drop table wishes; drop table ideas; drop table cleared; alter table courses drop column shelf; alter table books drop column state; alter table books drop column rating; alter table books drop column raters; pragma user_version=4'); old.close()
   start(); expect(core.api.books()).toMatchObject([{ title: 'Old', state: 'read', raters: 0 }]); expect(core.api.notebook()).toEqual([])
 })
 

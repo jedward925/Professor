@@ -5,7 +5,8 @@ export type Basis = 'full' | 'combined' | 'assembled'
 export type Level = 'new' | 'some' | 'strong'
 export type State = 'open' | 'blocked' | 'dead'
 
-export interface Material { id: string; kind: Kind; title: string; url: string; source: number; keyed: boolean }
+export interface Material { id: string; kind: Kind; title: string; url: string; source: number; keyed: boolean; by?: string; why?: string }
+export interface Extra { id: number; kind: 'watch' | 'read'; title: string; by: string; why: string; minutes: number; done: number }
 export interface Look { url: string; state: State; title: string; materials: Omit<Material, 'id' | 'source'>[]; outline: string; clipped: boolean }
 export interface Pick { url: string; title: string; publisher: string; role: Role; cost: Cost; use: string }
 export interface Source extends Pick { state: State; count: number }
@@ -20,10 +21,10 @@ export interface Search { id: number; subject: string; level: Level; state: 'run
 
 export type ItemKind = 'watch' | 'read' | 'homework' | 'exam' | 'project' | 'practice'
 export interface Group { name: string; percent: number }
-export interface Item { id: number; week: number; kind: ItemKind; title: string; refs: string[]; keys: string[]; group: string; minutes: number; made: boolean; due: string; done: number }
+export interface Item { id: number; week: number; kind: ItemKind; title: string; refs: string[]; keys: string[]; group: string; minutes: number; made: boolean; due: string; done: number; extra?: boolean }
 export interface Week { n: number; title: string; aim: string; starts: string; items: Item[] }
 export interface CourseInfo { subject: string; option: Omit<Option, 'materials' | 'outline'>; before: Found['before'] }
-export interface Course { id: number; title: string; shelf: string; finished: string; cards: number; rough: number; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
+export interface Course { id: number; title: string; shelf: string; finished: string; cards: number; rough: number; info: CourseInfo; starts: string; hours: number; groups: Group[]; weighed: 'published' | 'suggested'; note: string; weeks: Week[]; materials: Record<string, Material>; extras: Record<number, Extra[]>; extra: { busy: boolean; stage: string; error: string; bare: number[] }; made: number; share: Share; standing: Standing; scores: Record<number, { state: Work['state']; percent: number | null }> }
 export interface Share { real: number; made: number; percent: number }
 export interface CourseCard { id: number; title: string; shelf: string; finished: string; score: number | null; cards: number; school: string; weeks: number; week: number; done: number; total: number; next: string; nextId: number; starts: string; share: Share }
 

@@ -7,6 +7,7 @@ import type { Brain, Meter, Part } from './claude.ts'
 import { copyNotes } from './copies.ts'
 import { Db } from './db.ts'
 import { Desk, type FactInput } from './desk.ts'
+import { supplements, type Find } from './extras.ts'
 import { find } from './finder.ts'
 import { compose, grade } from './grade.ts'
 import { Adviser } from './ideas.ts'
@@ -17,7 +18,7 @@ import { plan, shareOf } from './plan.ts'
 import { seek } from './seek.ts'
 import { SHELVES, shelfOf, named } from './shelves.ts'
 import { Works, type Tools } from './work.ts'
-import type { BookHit, BookInput, Resume, Shelved, Thought, Course, CourseCard, CourseInfo, Found, Graded, Item, Lesson, Level, Mark, Material, Rating, Search, Week } from './types.ts'
+import type { BookHit, BookInput, Resume, Shelved, Thought, Course, Extra, CourseCard, CourseInfo, Found, Graded, Item, Lesson, Level, Mark, Material, Rating, Search, Week } from './types.ts'
 
 export interface Settings { theme: 'system' | 'light' | 'dark'; hours: number; newPerDay: number; ai: 'claude' | 'local'; limit: number; known: string[]; remind: boolean; remindAt: string; reminded: string; recall: boolean; capture: boolean; copies: string; copied: number }
 const SETTINGS: Settings = { theme: 'system', hours: 6, newPerDay: 20, ai: 'claude', limit: 10, known: [], remind: true, remindAt: '18:00', reminded: '', recall: true, capture: true, copies: '', copied: 0 }
@@ -39,6 +40,7 @@ export class Core {
   readonly files: string
   readonly pics: string
   private rung = new Set<number>()
+  private stages = new Map<number, string>()
   private shut = false
   private jobs = new Map<string, AbortController>()
   private open = new Set<{ worst: number; far: () => number; record: (dollars: number) => void }>()
@@ -83,10 +85,10 @@ export class Core {
   private knows(): string[] {
     return [...new Set([...this.db.all('select id, title, info from courses where trashed=0').filter(c => this.finished(c.id)).flatMap(c => [c.title, JSON.parse(c.info).subject ?? '']), ...this.settings().known, ...this.db.all(`select title, author from books where trashed=0 and state='read' order by made desc limit 40`).map(b => `The book ${b.title}${b.author ? ` by ${b.author}` : ''}`)].map(t => String(t).replace(/\s+/g, ' ').trim()).filter(Boolean))]
   }
-  private finished(course: number): string { const r = this.db.get('select count(*) n, sum(done=0) unfinished, max(done) at from items where course_id=?', course)!; return r.n && !r.unfinished ? local(r.at) : '' }
+  private finished(course: number): string { const r = this.db.get('select count(*) n, sum(done=0) unfinished, max(done) at from items where course_id=? and extra=0', course)!; return r.n && !r.unfinished ? local(r.at) : '' }
   private unmet(before: { topic: string }[]): string[] {
     const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), known = new Set(this.settings().known.map(plain))
-    for (const c of this.db.all('select c.title, c.info from courses c where c.trashed=0 and exists(select 1 from items where course_id=c.id) and not exists(select 1 from items where course_id=c.id and done=0)')) { known.add(plain(c.title)); known.add(plain(JSON.parse(c.info).subject ?? '')) }
+    for (const c of this.db.all('select c.title, c.info from courses c where c.trashed=0 and exists(select 1 from items where course_id=c.id and extra=0) and not exists(select 1 from items where course_id=c.id and extra=0 and done=0)')) { known.add(plain(c.title)); known.add(plain(JSON.parse(c.info).subject ?? '')) }
     return before.map(b => b.topic).filter(t => !known.has(plain(t)))
   }
 
@@ -133,13 +135,45 @@ export class Core {
     } finally { this.jobs.delete(key) }
   }
 
-  private item(r: any): Item { return { id: r.id, week: r.week, kind: r.kind, title: r.title, refs: JSON.parse(r.refs), keys: JSON.parse(r.keys), group: r.grp, minutes: r.minutes, made: !!r.made, due: r.due, done: r.done } }
-  private items(course: number): Item[] { return this.db.all('select * from items where course_id=? order by week, position', course).map(r => this.item(r)) }
+  private item(r: any): Item { return { id: r.id, week: r.week, kind: r.kind, title: r.title, refs: JSON.parse(r.refs), keys: JSON.parse(r.keys), group: r.grp, minutes: r.minutes, made: !!r.made, due: r.due, done: r.done, extra: r.extra > 0 } }
+  private items(course: number, all = false): Item[] { return this.db.all(`select * from items where course_id=?${all ? '' : ' and extra=0'} order by week, position`, course).map(r => this.item(r)) }
   private course(id: number): Course {
     const r = this.db.get('select * from courses where id=? and trashed=0', id)
     if (!r) throw new Error('That course no longer exists.')
-    const items = this.items(id)
-    return { id, title: r.title, shelf: r.shelf, finished: this.finished(id), cards: this.db.get('select count(*) n from facts where course_id=? and trashed=0', id)!.n, rough: this.db.get(`select count(*) n from notes where course_id=? and text<>''`, id)!.n, info: JSON.parse(r.info), starts: r.starts, hours: r.hours, groups: JSON.parse(r.groups), weighed: r.weighed, note: r.note, made: r.made, materials: JSON.parse(r.materials), share: shareOf(items), standing: this.works.standing(id, JSON.parse(r.groups)), scores: this.works.scores(id), weeks: (JSON.parse(r.weeks) as Week[]).map(w => ({ ...w, items: items.filter(i => i.week === w.n) })) }
+    const items = this.items(id), extras = this.extras(id, JSON.parse(r.materials)), busy = this.jobs.has(`extras:${id}`)
+    return { id, extras, extra: { busy, stage: busy ? this.stages.get(id) ?? '' : '', error: busy ? '' : this.db.get('select error from extras where course_id=?', id)?.error ?? '', bare: [...new Set(items.map(i => i.week))].filter(n => !extras[n]).sort((a, b) => a - b) }, title: r.title, shelf: r.shelf, finished: this.finished(id), cards: this.db.get('select count(*) n from facts where course_id=? and trashed=0', id)!.n, rough: this.db.get(`select count(*) n from notes where course_id=? and text<>''`, id)!.n, info: JSON.parse(r.info), starts: r.starts, hours: r.hours, groups: JSON.parse(r.groups), weighed: r.weighed, note: r.note, made: r.made, materials: JSON.parse(r.materials), share: shareOf(items), standing: this.works.standing(id, JSON.parse(r.groups)), scores: this.works.scores(id), weeks: (JSON.parse(r.weeks) as Week[]).map(w => ({ ...w, items: items.filter(i => i.week === w.n) })) }
+  }
+  private extras(course: number, materials: Record<string, Material>): Record<number, Extra[]> {
+    const out: Record<number, Extra[]> = {}
+    for (const r of this.db.all('select * from items where course_id=? and extra=1 order by week, position', course)) { const l = out[r.week] ??= [], m = materials[JSON.parse(r.refs)[0]]; if (l.length < 2 && m) l.push({ id: r.id, kind: r.kind, title: r.title, by: m.by ?? '', why: m.why ?? '', minutes: r.minutes, done: r.done }) }
+    return out
+  }
+  private addExtras(course: number, found: Find[]) {
+    this.db.tx(() => {
+      const r = this.db.get('select materials from courses where id=?', course)
+      if (!r) return
+      const all: Record<string, Material> = JSON.parse(r.materials)
+      let n = Math.max(0, ...Object.keys(all).filter(k => /^s\d+$/.test(k)).map(k => +k.slice(1))), at = this.db.get('select coalesce(max(position),0) p from items where course_id=?', course)!.p as number
+      for (const f of found) {
+        const id = `s${++n}`
+        all[id] = { id, kind: f.kind === 'watch' ? 'video' : 'reading', title: f.title, url: f.url, source: -1, keyed: false, by: f.by, why: f.why }
+        this.db.run(`insert into items(course_id, week, position, kind, title, refs, keys, grp, minutes, made, due, extra) values(?,?,?,?,?,?,'[]','',?,0,'',1)`, course, f.week, ++at, f.kind, f.title, JSON.stringify([id]), f.minutes)
+      }
+      this.db.run('update courses set materials=? where id=?', JSON.stringify(all), course)
+    })
+  }
+  private supplement(id: number) {
+    const c = this.course(id), weeks = c.weeks.filter(w => c.extra.bare.includes(w.n)), tell = () => this.tell({ kind: 'courses' })
+    if (!weeks.length) throw new Error('Every week already has a supplement.')
+    if (c.extra.busy) return
+    const brain = this.brain(this.meter('Finding supplements')), mark = (error: string) => { this.db.run('insert or replace into extras(course_id, error, at) values(?,?,?)', id, error.slice(0, 300), this.now()) }
+    this.stages.delete(id)
+    this.task(`extras:${id}`, tell, async signal => {
+      const found = await supplements(brain, { course: c.title, subject: c.info.subject, level: c.info.option.level, weeks: weeks.map(w => ({ n: w.n, title: w.title, aim: w.aim, lessons: w.items.filter(i => i.kind === 'watch' || i.kind === 'read').map(i => i.title).slice(0, 8) })), taken: Object.values(c.materials).sort((a, b) => a.source - b.source).map(m => ({ title: m.title, url: m.url })) }, s => { if (signal.aborted || this.shut) return; this.stages.set(id, s); tell() }, signal)
+      if (signal.aborted) return
+      this.addExtras(id, found)
+      mark(found.length ? '' : 'Nothing found fit these weeks well enough to suggest.')
+    }, mark)
   }
   private courses(): CourseCard[] {
     const today = local(this.now())
@@ -161,9 +195,9 @@ export class Core {
     const r = this.db.get('select i.*, c.title course, c.materials, c.weeks from items i join courses c on c.id=i.course_id where i.id=? and c.trashed=0', id)
     if (!r) throw new Error('That lesson no longer exists.')
     const item = this.item(r), all: Record<string, Material> = JSON.parse(r.materials), parts = item.refs.map(x => all[x]).filter(Boolean), keys = item.keys.map(x => all[x]).filter(k => k && !parts.some(p => p.url === k.url))
-    const order = this.db.all('select id from items where course_id=? order by week, position', r.course_id).map(x => x.id as number), at = order.indexOf(id)
+    const order = this.db.all('select id from items where course_id=? and extra=0 order by week, position', r.course_id).map(x => x.id as number), at = order.indexOf(id)
     const work = this.works.get(id), paper = this.works.paper(id), named = (work?.result?.review ?? []).map(n => this.db.get('select id, title from items where id=?', n)).filter(Boolean) as { id: number; title: string }[]
-    return { work, paper: paper && !item.done ? { ...paper, questions: paper.questions.map(q => ({ ...q, answer: '' })) } : paper, busy: this.jobs.has(`grade:${id}`) ? 'grading' : this.jobs.has(`write:${id}`) ? 'writing' : '', lessons: named, item, course: r.course, courseId: r.course_id, aim: (JSON.parse(r.weeks) as Week[]).find(w => w.n === item.week)?.aim ?? '', parts, keys: item.done ? keys : [], held: item.done ? 0 : keys.length || +!!paper, inside: item.keys.some(x => all[x] && parts.some(p => p.url === all[x].url)), before: order[at - 1] ?? 0, after: order[at + 1] ?? 0, note: this.desk.note(id) }
+    return { work, paper: paper && !item.done ? { ...paper, questions: paper.questions.map(q => ({ ...q, answer: '' })) } : paper, busy: this.jobs.has(`grade:${id}`) ? 'grading' : this.jobs.has(`write:${id}`) ? 'writing' : '', lessons: named, item, course: r.course, courseId: r.course_id, aim: (JSON.parse(r.weeks) as Week[]).find(w => w.n === item.week)?.aim ?? '', parts, keys: item.done ? keys : [], held: item.done ? 0 : keys.length || +!!paper, inside: item.keys.some(x => all[x] && parts.some(p => p.url === all[x].url)), before: order[at - 1] ?? 0, after: at < 0 ? 0 : order[at + 1] ?? 0, note: this.desk.note(id) }
   }
   reminder(): { title: string; body: string } | null {
     const s = this.settings(), now = new Date(this.now()), day = local(this.now()), clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
@@ -282,14 +316,14 @@ export class Core {
     try { brain = this.brain(this.meter('Suggesting what is next')) } catch (e) { if (asked && key === 'books') throw e }
     this.task(`ideas:${key}`, () => this.tell({ kind: 'ideas' }), s => this.adviser.suggest(brain, key, s), why => this.adviser.failed(key, why))
   }
-  private closed(item: number) { const c = this.db.get('select course_id from items where id=?', item)?.course_id; if (c && this.finished(c)) { this.advise(`course:${c}`, false); this.tell({ kind: 'courses' }) } }
+  private closed(item: number) { const c = this.db.get('select course_id from items where id=? and extra=0', item)?.course_id; if (c && this.finished(c)) { this.advise(`course:${c}`, false); this.tell({ kind: 'courses' }) } }
   private put(key: string, value: unknown) { this.db.run('insert or replace into settings(key, value) values(?,?)', key, JSON.stringify(value)) }
   private resume(): Resume | null {
     const last = this.db.get(`select value from settings where key='last'`)
     if (!last) return null
     const v: { item: number; part: number } = JSON.parse(last.value), find = (id: number) => this.db.get('select i.*, c.title course, c.materials from items i join courses c on c.id=i.course_id where i.id=? and c.trashed=0', id)
     let r = find(v.item), fresh = false
-    if (r?.done) { r = this.db.get('select id from items where course_id=? and done=0 order by (week>? or week=? and position>?) desc, week, position limit 1', r.course_id, r.week, r.week, r.position); r = r && find(r.id); fresh = true }
+    if (r?.done) { r = this.db.get('select id from items where course_id=? and extra=0 and done=0 order by (week>? or week=? and position>?) desc, week, position limit 1', r.course_id, r.week, r.week, r.position); r = r && find(r.id); fresh = true }
     if (!r) return null
     const part = fresh ? 0 : v.part, m = (JSON.parse(r.materials) as Record<string, Material>)[JSON.parse(r.refs)[part]], p = m && !fresh ? this.desk.place(m.url) : null
     const clock = (s: number) => `${Math.floor(s / 3600) ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`
@@ -369,6 +403,9 @@ export class Core {
     stopEnroll: (searchId: number, option: number) => { this.jobs.get(`build:${searchId}:${option}`)?.abort() },
     courses: () => this.courses(),
     course: (id: number) => this.course(id),
+    supplement: (id: number) => this.supplement(id),
+    stopSupplement: (id: number) => { this.jobs.get(`extras:${id}`)?.abort() },
+    dropExtra: (id: number, on: boolean) => { this.db.run('update items set extra=? where id=? and extra>0', on ? 2 : 1, id); this.tell({ kind: 'courses' }) },
     today: () => this.today(),
     lesson: (id: number) => this.lesson(id),
     open: (url: string) => open(this.files, url),
@@ -395,7 +432,7 @@ export class Core {
     shelveBook: (id: number, state: Shelved) => { const was = this.books.one(id); this.books.shelve(id, state); if (state === 'read' && !was.finished) this.books.finish(id, local(this.now())); this.tell({ kind: 'books' }); if (was.state === 'want' && state !== 'want' && was.by === 'library') try { this.catalog(id, 0, true) } catch {} },
     shelveCourse: (id: number, shelf: string) => { if (!SHELVES.includes(shelf as never)) throw new Error('Choose a subject.'); this.db.run('update courses set shelf=? where id=?', shelf, id) },
     notebook: () => this.pages.books(local(this.now()), id => this.finished(id)),
-    sheet: (courseId: number, week: number) => ({ ...this.pages.sheet(courseId, week, this.items(courseId)), busy: this.jobs.has(`check:${courseId}:${week}`) }),
+    sheet: (courseId: number, week: number) => ({ ...this.pages.sheet(courseId, week, this.items(courseId, true)), busy: this.jobs.has(`check:${courseId}:${week}`) }),
     savePage: (courseId: number, week: number, html: string) => this.pages.save(courseId, week, html),
     remember: (courseId: number, week: number, html: string) => this.pages.remember(courseId, week, html),
     unseal: (courseId: number, week: number) => { this.pages.unseal(courseId, week); this.tell({ kind: 'pages' }) },

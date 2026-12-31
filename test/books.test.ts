@@ -71,6 +71,6 @@ test('what was learned is kept, searched and undone', async () => {
   core.api.finishBook(id, '2026-12-01'); expect(core.api.book(id).finished).toBe('2026-12-01'); expect(() => core.api.finishBook(id, 'soon')).toThrow('Choose a date')
 })
 test('an app from before books opens and keeps its data', () => {
-  core.api.setSettings({ limit: 4 }); core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table pages; drop table thoughts; drop table wishes; drop table ideas; drop table cleared; alter table courses drop column shelf; drop table learned; drop table books; pragma user_version=3'); old.close()
+  core.api.setSettings({ limit: 4 }); core.close(); const old = new DatabaseSync(join(dir, 'professor.db')); old.exec('drop table extras; alter table items drop column extra; drop table pages; drop table thoughts; drop table wishes; drop table ideas; drop table cleared; alter table courses drop column shelf; drop table learned; drop table books; pragma user_version=3'); old.close()
   start(); expect(core.api.books()).toEqual([]); expect(core.api.settings().limit).toBe(4)
 })
